@@ -1,0 +1,142 @@
+================================================================================
+QUICK FIX GUIDE - ALL ISSUES SOLVED!
+================================================================================
+
+ALL SCRIPTS CREATED AND READY:
+-------------------------------
+✓ GhostAttack - Ghost attacks immediately when it sees you
+✓ SlidingDoor - Doors slide open/close with O key (1.2 units on X axis)
+✓ SimpleOnScreenUI - Shows text on screen (keys, messages, prompts)
+✓ FixKeyCollection - Fixes key collection issues
+✓ CompleteSetup - One-click setup for everything
+
+================================================================================
+STEP-BY-STEP SETUP:
+================================================================================
+
+1. ONE-CLICK SETUP (EASIEST):
+   ---------------------------
+   a) Create empty GameObject: Right-click Hierarchy > Create Empty
+   b) Name it "SetupHelper"
+   c) Add Component > CompleteSetup
+   d) Right-click CompleteSetup component > "Setup Everything"
+   e) DONE! Everything is configured!
+
+2. MANUAL SETUP (If needed):
+   --------------------------
+
+   A. SET UP ON-SCREEN UI:
+      --------------------
+      a) Select your Canvas (or create one)
+      b) Add Component > SimpleOnScreenUI
+      c) Right-click component > "Create UI Elements"
+      d) This creates:
+         - Center message text
+         - Key counter (top-left)
+         - Interact prompt (bottom-center)
+
+   B. FIX KEY COLLECTION:
+      -------------------
+      a) Add Component > FixKeyCollection to any GameObject
+      b) Right-click > "Fix All Keys"
+      c) This ensures all keys have proper colliders and components
+
+   C. FIX GHOST VISIBILITY:
+      ---------------------
+      a) Select "Demo_Ghost" GameObject
+      b) Make sure it has:
+         - GhostController component
+         - GhostAttack component
+      c) In GhostAttack component:
+         - Attack Distance: 10 (increased so ghost sees you from far)
+         - Attack Cooldown: 2
+         - Visible Duration: 3
+      d) Ghost should now be visible and attack immediately!
+
+   D. SET UP SLIDING DOORS:
+      ---------------------
+      a) Select any door GameObject (like P_Door_01_)
+      b) Add Component > SlidingDoor
+      c) In SlidingDoor component:
+         - Slide Distance: 1.2 (already set)
+         - Slide Speed: 2
+         - Slide On X Axis: TRUE (checked)
+      d) Make sure door has a Box Collider (not trigger)
+      e) Press O key when near door to open/close!
+
+================================================================================
+HOW IT WORKS:
+================================================================================
+
+GHOST:
+------
+- Ghost is now VISIBLE by default (semi-transparent)
+- GhostAttack makes ghost face and attack player immediately when seen
+- Attack distance: 10 units (ghost sees you from far)
+- Ghost turns to face you when you're close
+
+KEYS:
+-----
+- Keys now have better inventory detection
+- Shows "Collected Key!" message when picked up
+- Key counter updates automatically on screen
+- Press E when you see "Pick up Key (E)" prompt
+
+DOORS:
+------
+- Add SlidingDoor component to any door
+- Press O key when within 3 units of door
+- Door slides 1.2 units on X axis
+- Smooth sliding animation
+- Can open/close repeatedly
+
+UI TEXT:
+--------
+- Key Counter: Top-left shows "Keys: X/3"
+- Interact Prompt: Bottom-center shows "Pick up Key (E)" or "Open Door (O)"
+- Center Message: Shows temporary messages like "Collected Key!"
+
+================================================================================
+TROUBLESHOOTING:
+================================================================================
+
+If ghost still not visible:
+- Run CompleteSetup > "Setup Everything"
+- Check that ghost has GhostController AND GhostAttack
+- Make sure ghost GameObject is active (checkbox checked)
+
+If keys don't collect:
+- Run FixKeyCollection > "Fix All Keys"
+- Make sure Player has "Player" tag
+- Make sure Player has Inventory component
+- Make sure keys have KeyItem component and trigger collider
+
+If doors don't slide:
+- Make sure door has SlidingDoor component
+- Make sure you're within 3 units of door
+- Press O key (not E)
+- Check Console for errors
+
+If UI doesn't show:
+- Run SimpleOnScreenUI > "Create UI Elements"
+- Make sure Canvas exists
+- Check that TextMeshPro is imported (Window > TextMeshPro > Import TMP Essentials)
+
+================================================================================
+TESTING CHECKLIST:
+================================================================================
+
+□ Run CompleteSetup > "Setup Everything"
+□ Press Play
+□ Walk around - ghost should be visible
+□ Walk near ghost - it should turn and attack immediately
+□ Walk to a key - see "Pick up Key (E)" prompt
+□ Press E - key collected, see message and counter update
+□ Walk to door - see "Open Door (O)" prompt
+□ Press O - door slides open
+□ Press O again - door slides closed
+□ Check top-left - see "Keys: X/3" counter
+
+================================================================================
+
+

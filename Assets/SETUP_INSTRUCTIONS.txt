@@ -1,0 +1,99 @@
+================================================================================
+HORROR GAME SETUP - QUICK FIX FOR KEYS AND GHOST
+================================================================================
+
+ISSUE: Keys can't be picked up and ghost doesn't attack
+
+SOLUTION STEPS:
+================================================================================
+
+1. WAIT FOR SCRIPTS TO COMPILE
+   - Let Unity finish compiling all scripts
+   - Check Console for any errors
+
+2. SET UP KEYS (Do this in Unity Editor):
+   
+   For EACH Key object in your scene (Key, Key1, Key2, Key3, etc.):
+   
+   a) Select the Key GameObject in Hierarchy
+   b) In Inspector, click "Add Component"
+   c) Search for "KeyItem" and add it
+   d) Make sure the Key has a Collider:
+      - If no collider: Add Component > Sphere Collider
+      - Set "Is Trigger" to TRUE
+      - Set Radius to 0.5
+   
+   OR use the AutoSetupKeys script:
+   - Add Component > AutoSetupKeys to any GameObject
+   - Right-click the component > "Setup All Keys"
+   - This will automatically find and configure all keys!
+
+3. SET UP GHOST ATTACK:
+   
+   a) Select "Demo_Ghost" GameObject
+   b) Add Component > GhostController
+   c) Add Component > GhostAttack
+   d) In GhostAttack component:
+      - Set Attack Distance: 5
+      - Set Attack Cooldown: 3
+      - Set Visible Duration: 2
+   e) Make sure ghost has a Sphere Collider:
+      - Set "Is Trigger" to TRUE
+      - Set Radius to 5
+
+4. SET UP EXIT DOOR:
+   
+   a) Select "P_Door_01_ (1)" GameObject
+   b) Add Component > DoorLock
+   c) In DoorLock component:
+      - Required Keys: 3
+      - Code: 371
+   d) Add Component > Box Collider
+      - Set "Is Trigger" to TRUE
+      - Set Size: X=1, Y=2, Z=0.1
+
+5. VERIFY PLAYER SETUP:
+   
+   Make sure Player has:
+   - CharacterController
+   - PlayerController script
+   - Inventory script
+   - Tag: "Player"
+   
+   Make sure Player Camera has:
+   - Camera component
+   - PlayerInteractor script
+   - Tag: "MainCamera"
+
+6. TEST:
+   - Press Play
+   - Walk up to a key and press E
+   - Walk near ghost - it should appear and attack
+   - Collect all 3 keys
+   - Go to exit door and interact with E
+   - Enter code: 371
+
+================================================================================
+TROUBLESHOOTING:
+================================================================================
+
+If keys still don't work:
+- Check that Player has "Player" tag
+- Check that keys have KeyItem component
+- Check that keys have trigger colliders
+- Check Console for errors
+
+If ghost doesn't attack:
+- Check that ghost has GhostController component
+- Check that ghost has GhostAttack component  
+- Check that ghost has trigger collider
+- Make sure Player tag is set correctly
+
+If door doesn't work:
+- Check that door has DoorLock component
+- Check that door has trigger collider
+- Make sure you have 3 keys collected
+
+================================================================================
+
+

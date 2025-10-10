@@ -1,0 +1,102 @@
+================================================================================
+FIXES APPLIED - READ THIS!
+================================================================================
+
+1. GHOSTATTACK FIXED:
+   - Added [RequireComponent(typeof(GhostController))] to ensure GhostController exists
+   - Changed ghostController from SerializeField to private (auto-finds on Start)
+   - Now you can add GhostAttack component to Demo_Ghost!
+
+2. MAIN MENU FIXED:
+   - Recreated MainMenu.cs script (it was empty)
+   - Menu should now work properly
+   - Make sure you have a scene named "WhisperingShadows" in Build Settings
+
+3. INTERACT PROMPTS FIXED:
+   - Updated InteractPromptUI to support both Text and TextMeshPro
+   - Created QuickSetupInteractUI script for easy setup
+   - Created InteractPromptSetup script to auto-create UI
+
+4. DOOR INTERACTION FIXED:
+   - Changed DoorLock to implement IInteractable interface
+   - Now shows "Use Door" prompt when you get close
+   - Works with the PlayerInteractor system
+
+================================================================================
+HOW TO SET UP NOW:
+================================================================================
+
+STEP 1: SET UP INTERACT PROMPTS (Do this in Unity):
+----------------------------------------------------
+1. Select your Canvas GameObject
+2. Add Component > QuickSetupInteractUI
+3. Right-click the component > "Setup Interact UI"
+4. This will create the interact prompt and connect it to PlayerInteractor
+
+OR manually:
+1. Select Canvas
+2. Add Component > InteractPromptSetup
+3. Right-click > "Create Interact Prompt UI"
+
+STEP 2: ADD GHOSTATTACK (Do this in Unity):
+--------------------------------------------
+1. Select Demo_Ghost GameObject
+2. Add Component > GhostAttack
+3. Make sure it also has GhostController component
+4. In GhostAttack:
+   - Attack Distance: 5
+   - Attack Cooldown: 3
+   - Visible Duration: 2
+
+STEP 3: SET UP MAIN MENU/INTRO SCENE:
+--------------------------------------
+1. Create a new scene: File > New Scene > Basic (Built-in)
+2. Name it "MainMenu" or "Intro"
+3. Add to Build Settings: File > Build Settings > Add Open Scenes
+4. In the menu scene:
+   - Create Canvas
+   - Add Component > MainMenu
+   - Create Start and Quit buttons
+   - Assign buttons to MainMenu component
+5. Make sure "WhisperingShadows" scene is also in Build Settings
+6. Set MainMenu as Scene 0 (first scene) in Build Settings
+
+STEP 4: VERIFY DOOR:
+---------------------
+1. Select P_Door_01_ (1)
+2. Make sure it has DoorLock component
+3. Make sure it has a Box Collider set as Trigger
+4. The prompt should show "Use Door" when you get close
+
+STEP 5: TEST:
+-------------
+- Press Play
+- Walk up to a key - should see "Pick up Key (E)" prompt
+- Press E to collect
+- Walk near ghost - it should appear and attack
+- Walk to door - should see "Use Door (E)" prompt
+- Press E, enter code: 371
+
+================================================================================
+TROUBLESHOOTING:
+================================================================================
+
+If interact prompts don't show:
+- Make sure Canvas has QuickSetupInteractUI component
+- Run "Setup Interact UI" from context menu
+- Check that Player Camera has PlayerInteractor component
+- Check Console for errors
+
+If ghost doesn't attack:
+- Make sure Demo_Ghost has both GhostController AND GhostAttack
+- Check that ghost has a trigger collider
+- Verify Player has "Player" tag
+
+If menu doesn't work:
+- Check Build Settings - make sure both scenes are added
+- Make sure scene names match exactly
+- Check Console for errors
+
+================================================================================
+
+
