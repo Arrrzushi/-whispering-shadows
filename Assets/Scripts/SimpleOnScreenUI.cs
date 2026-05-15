@@ -104,7 +104,7 @@ namespace WhisperingShadows.UI
 				
 				centerText = centerObj.AddComponent<Text>();
 				centerText.text = "";
-				centerText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+				centerText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 				centerText.fontSize = 32;
 				centerText.color = Color.white;
 				centerText.alignment = TextAnchor.MiddleCenter;
@@ -123,7 +123,7 @@ namespace WhisperingShadows.UI
 				
 				keyCounterText = keyObj.AddComponent<Text>();
 				keyCounterText.text = "Keys: 0/3";
-				keyCounterText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+				keyCounterText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 				keyCounterText.fontSize = 24;
 				keyCounterText.color = Color.yellow;
 				keyCounterText.alignment = TextAnchor.MiddleLeft;
@@ -142,7 +142,7 @@ namespace WhisperingShadows.UI
 				
 				interactPromptText = promptObj.AddComponent<Text>();
 				interactPromptText.text = "";
-				interactPromptText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+				interactPromptText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 				interactPromptText.fontSize = 24;
 				interactPromptText.color = Color.white;
 				interactPromptText.alignment = TextAnchor.MiddleCenter;

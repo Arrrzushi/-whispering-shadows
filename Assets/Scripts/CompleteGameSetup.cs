@@ -171,7 +171,7 @@ namespace WhisperingShadows
 			
 			UnityEngine.UI.Text promptText = promptObj.AddComponent<UnityEngine.UI.Text>();
 			promptText.text = "Press E to Interact";
-			promptText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+			promptText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 			promptText.fontSize = 24;
 			promptText.color = Color.white;
 			promptText.alignment = TextAnchor.MiddleCenter;
@@ -188,7 +188,7 @@ namespace WhisperingShadows
 			
 			UnityEngine.UI.Text centerText = centerMsgObj.AddComponent<UnityEngine.UI.Text>();
 			centerText.text = "";
-			centerText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+			centerText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 			centerText.fontSize = 32;
 			centerText.color = Color.white;
 			centerText.alignment = TextAnchor.MiddleCenter;
@@ -205,7 +205,7 @@ namespace WhisperingShadows
 			
 			UnityEngine.UI.Text keyText = keyCounterObj.AddComponent<UnityEngine.UI.Text>();
 			keyText.text = "Keys: 0/3";
-			keyText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+			keyText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 			keyText.fontSize = 20;
 			keyText.color = Color.yellow;
 			keyText.alignment = TextAnchor.MiddleLeft;
@@ -228,12 +228,15 @@ namespace WhisperingShadows
 		{
 			// Try to find Demo_Ghost prefab
 			GameObject ghostPrefab = Resources.Load<GameObject>("Demo_Ghost");
+
+			#if UNITY_EDITOR
 			if (ghostPrefab == null)
 			{
-				// Try to load from asset path
+				// Try to load from asset path (Editor only)
 				ghostPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
 					"Assets/_3DStealthGame/Tutorial_Demo/Demo_Prefabs/Demo_Ghost.prefab");
 			}
+			#endif
 			
 			if (ghostPrefab != null)
 			{

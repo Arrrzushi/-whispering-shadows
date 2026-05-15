@@ -1,0 +1,38 @@
+﻿using UnityEngine;
+
+public class ElevatorFloorRig : MonoBehaviour
+{
+    [SerializeField] private int floorNumber = 1;
+    [SerializeField] private ElevatorDoorSlide door;
+    [SerializeField] private Transform insideSpawn;
+    [SerializeField] private Transform outsideSpawn;
+
+    public int FloorNumber => floorNumber;
+    public Transform InsideSpawn => insideSpawn;
+    public Transform OutsideSpawn => outsideSpawn;
+
+    private void Reset()
+    {
+        door = GetComponentInChildren<ElevatorDoorSlide>(true);
+    }
+
+    public void SetFloorNumber(int value) => floorNumber = value;
+
+    public void SetDoor(ElevatorDoorSlide slide) => door = slide;
+
+    public void SetSpawns(Transform inside, Transform outside)
+    {
+        insideSpawn = inside;
+        outsideSpawn = outside;
+    }
+
+    public void OpenDoors()
+    {
+        if (door != null) door.Open();
+    }
+
+    public void CloseDoors()
+    {
+        if (door != null) door.Close();
+    }
+}

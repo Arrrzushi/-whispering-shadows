@@ -1,0 +1,248 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+public static class CodexDoorPivotTool
+{
+    [MenuItem("Tools/Codex/Doors/Create Hinge Pivot (Selected)")]
+    public static void CreateHingeForSelected()
+    {
+        var selected = Selection.transforms;
+        if (selected == null || selected.Length == 0)
+        {
+            Debug.LogWarning("No objects selected. Select one or more door GameObjects in the Hierarchy.");
+            return;
+        }
+
+        int processed = 0;
+        foreach (var t in selected)
+        {
+            if (t == null) continue;
+            if (TryCreateHingePivotForDoor(t.gameObject, out var message))
+                processed++;
+            else if (!string.IsNullOrWhiteSpace(message))
+                Debug.LogWarning(message);
+        }
+
+        Debug.Log($"[CodexDoorPivotTool] Processed {processed}/{selected.Length} selected objects.");
+    }
+
+    [MenuItem("Tools/Codex/Doors/Create Hinge Pivot (All Doors In Scene)")]
+    public static void CreateHingeForAllDoorsInScene()
+    {
+        var sceneObjects = Resources.FindObjectsOfTypeAll<GameObject>()
+            .Where(go => go != null)
+            .Where(go => go.scene.IsValid())
+            .Where(go => !EditorUtility.IsPersistent(go))
+            .ToArray();
+
+        var candidates = new List<GameObject>();
+        foreach (var go in sceneObjects)
+        {
+            if (!LooksLikeDoorLeaf(go))
+                continue;
+
+            if (HasHingeParent(go.transform))
+                continue;
+
+            candidates.Add(go);
+        }
+
+        if (candidates.Count == 0)
+        {
+            Debug.Log("[CodexDoorPivotTool] No door candidates found.");
+            return;
+        }
+
+        Undo.IncrementCurrentGroup();
+        Undo.SetCurrentGroupName("Create Door Hinge Pivots");
+        int undoGroup = Undo.GetCurrentGroup();
+
+        int processed = 0;
+        foreach (var door in candidates)
+        {
+            if (TryCreateHingePivotForDoor(door, out _))
+                processed++;
+        }
+
+        Undo.CollapseUndoOperations(undoGroup);
+        Debug.Log($"[CodexDoorPivotTool] Created hinge pivots for {processed}/{candidates.Count} door candidates.");
+    }
+
+    private static bool LooksLikeDoorLeaf(GameObject go)
+    {
+        var n = go.name;
+        if (n.IndexOf("door", StringComparison.OrdinalIgnoreCase) < 0)
+            return false;
+
+        // Avoid frames/walls/triggers.
+        if (n.IndexOf("wall", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        if (n.IndexOf("frame", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+        if (n.IndexOf("trigger", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+
+        // Must be renderable.
+        var renderer = go.GetComponentInChildren<Renderer>();
+        if (renderer == null) return false;
+
+        // Heuristic: ignore huge things (likely not a door).
+        var b = renderer.bounds;
+        if (b.size.magnitude > 50f) return false;
+
+        return true;
+    }
+
+    private static bool HasHingeParent(Transform t)
+    {
+        if (t == null) return false;
+        var p = t.parent;
+        if (p == null) return false;
+        return p.name.EndsWith("_Hinge", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryCreateHingePivotForDoor(GameObject maybeDoor, out string message)
+    {
+        message = string.Empty;
+        if (maybeDoor == null) { message = "Null door."; return false; }
+
+        var door = FindBestDoorObject(maybeDoor);
+        if (door == null) { message = $"'{maybeDoor.name}': Could not find a door Renderer to pivot."; return false; }
+
+        if (HasHingeParent(door.transform))
+        {
+            message = $"'{door.name}': Already under a _Hinge parent. Skipping.";
+            return false;
+        }
+
+        var renderer = door.GetComponentInChildren<Renderer>();
+        if (renderer == null) { message = $"'{door.name}': No Renderer."; return false; }
+
+        var bounds = renderer.bounds;
+
+        // Determine hinge side: opposite the handle/knob if we can find it.
+        var hingeSign = DetermineHingeSideSign(door, bounds);
+
+        var right = door.transform.right.normalized;
+        var half = HalfExtentAlongDirection(bounds, right);
+        var hingePos = bounds.center + right * half * hingeSign;
+
+        // Create hinge pivot parent in the same parent as the door.
+        var parent = door.transform.parent;
+        var hinge = new GameObject(door.name + "_Hinge");
+        Undo.RegisterCreatedObjectUndo(hinge, "Create Door Hinge");
+
+        hinge.transform.SetParent(parent, true);
+        hinge.transform.SetPositionAndRotation(hingePos, door.transform.rotation);
+
+        // Reparent door under hinge while preserving world transform.
+        var worldPos = door.transform.position;
+        var worldRot = door.transform.rotation;
+        var worldScale = door.transform.lossyScale;
+
+        Undo.SetTransformParent(door.transform, hinge.transform, "Reparent Door Under Hinge");
+        door.transform.SetPositionAndRotation(worldPos, worldRot);
+        door.transform.localScale = ComputeLocalScaleFromLossy(worldScale, hinge.transform.lossyScale);
+
+        // Mark dirty so it saves.
+        EditorUtility.SetDirty(hinge);
+        EditorUtility.SetDirty(door);
+
+        return true;
+    }
+
+    private static GameObject FindBestDoorObject(GameObject root)
+    {
+        if (root == null) return null;
+
+        if (root.GetComponentInChildren<Renderer>() != null)
+            return root;
+
+        // Fallback: pick the first child with a renderer.
+        foreach (Transform child in root.transform)
+        {
+            if (child == null) continue;
+            if (child.GetComponentInChildren<Renderer>() != null)
+                return child.gameObject;
+        }
+
+        return null;
+    }
+
+    private static float DetermineHingeSideSign(GameObject door, Bounds bounds)
+    {
+        // +1 means hinge on +right side, -1 means hinge on -right side.
+        // Default: hinge on -right.
+        float sign = -1f;
+
+        var handle = FindHandleLikeTransform(door.transform);
+        if (handle == null)
+            return sign;
+
+        var doorRight = door.transform.right.normalized;
+        var delta = handle.position - bounds.center;
+        var handleSide = Vector3.Dot(delta, doorRight);
+
+        // If handle is on +right, hinge should be on -right, and vice versa.
+        sign = handleSide >= 0f ? -1f : 1f;
+        return sign;
+    }
+
+    private static Transform FindHandleLikeTransform(Transform doorRoot)
+    {
+        if (doorRoot == null) return null;
+
+        // Common patterns seen in this project / assets: "Door_01_C" might be handle/child part.
+        string[] keys = { "handle", "knob", "door_01_c", "doorknob", "door knob" };
+
+        Transform best = null;
+        float bestScore = float.PositiveInfinity;
+
+        foreach (var t in doorRoot.GetComponentsInChildren<Transform>(true))
+        {
+            if (t == null) continue;
+            var name = t.name;
+            if (string.IsNullOrEmpty(name)) continue;
+
+            bool match = keys.Any(k => name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (!match) continue;
+
+            // Prefer transforms that are not the root and have a renderer (likely actual mesh part).
+            float score = 0f;
+            if (t == doorRoot) score += 1000f;
+            if (t.GetComponentInChildren<Renderer>() == null) score += 10f;
+            score += t.GetSiblingIndex() * 0.01f;
+
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = t;
+            }
+        }
+
+        return best;
+    }
+
+    private static float HalfExtentAlongDirection(Bounds bounds, Vector3 dirNormalized)
+    {
+        // For an axis-aligned bounds, the maximum projection radius along a direction is:
+        // 0.5 * (|d.x|*size.x + |d.y|*size.y + |d.z|*size.z)
+        var d = new Vector3(Mathf.Abs(dirNormalized.x), Mathf.Abs(dirNormalized.y), Mathf.Abs(dirNormalized.z));
+        var s = bounds.size;
+        return 0.5f * (d.x * s.x + d.y * s.y + d.z * s.z);
+    }
+
+    private static Vector3 ComputeLocalScaleFromLossy(Vector3 desiredLossy, Vector3 parentLossy)
+    {
+        float sx = SafeDiv(desiredLossy.x, parentLossy.x);
+        float sy = SafeDiv(desiredLossy.y, parentLossy.y);
+        float sz = SafeDiv(desiredLossy.z, parentLossy.z);
+        return new Vector3(sx, sy, sz);
+    }
+
+    private static float SafeDiv(float a, float b)
+    {
+        if (Mathf.Approximately(b, 0f)) return 1f;
+        return a / b;
+    }
+}

@@ -1,0 +1,173 @@
+﻿using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+public class ElevatorSystem : MonoBehaviour
+{
+    [Serializable]
+    public class Floor
+    {
+        public int floorNumber;
+        public ElevatorFloorRig rig;
+    }
+
+    [Header("Floors")]
+    [SerializeField] private List<Floor> floors = new List<Floor>();
+
+    [Header("Timing")]
+    [SerializeField] private float doorCloseSeconds = 0.9f;
+    [SerializeField] private float travelSeconds = 2.2f;
+    [SerializeField] private float doorOpenSeconds = 0.9f;
+
+    [Header("Rules")]
+    [SerializeField] private bool requirePlayerInsideToTravel = true;
+    [SerializeField] private float insideDistanceThreshold = 1.6f;
+
+    private bool busy;
+    private int currentFloorNumber = 1;
+
+    public static ElevatorSystem Instance { get; private set; }
+
+    public int CurrentFloorNumber => currentFloorNumber;
+    public bool Busy => busy;
+
+    private void Awake()
+    {
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+        Instance = this;
+
+        floors = floors
+            .Where(f => f != null && f.rig != null)
+            .GroupBy(f => f.floorNumber)
+            .Select(g => g.First())
+            .OrderBy(f => f.floorNumber)
+            .ToList();
+
+        if (floors.Count > 0)
+            currentFloorNumber = floors[0].floorNumber;
+    }
+
+    public void RegisterFloors(IEnumerable<ElevatorFloorRig> rigs)
+    {
+        floors.Clear();
+        foreach (var r in rigs)
+        {
+            if (r == null) continue;
+            floors.Add(new Floor { floorNumber = r.FloorNumber, rig = r });
+        }
+        floors = floors.OrderBy(f => f.floorNumber).ToList();
+        if (floors.Count > 0)
+            currentFloorNumber = floors[0].floorNumber;
+    }
+
+    public void CallToFloor(int floorNumber)
+    {
+        if (busy) return;
+        StartCoroutine(CallRoutine(floorNumber));
+    }
+
+    public void TravelPlayerToFloor(int floorNumber, Transform player)
+    {
+        if (busy) return;
+        if (player == null) return;
+        StartCoroutine(TravelRoutine(floorNumber, player));
+    }
+
+    private IEnumerator CallRoutine(int targetFloor)
+    {
+        var target = GetRig(targetFloor);
+        if (target == null) yield break;
+
+        busy = true;
+
+        var current = GetRig(currentFloorNumber);
+        if (current != null && current != target)
+            current.CloseDoors();
+
+        yield return new WaitForSeconds(doorCloseSeconds);
+        yield return new WaitForSeconds(travelSeconds);
+
+        currentFloorNumber = targetFloor;
+        target.OpenDoors();
+
+        yield return new WaitForSeconds(doorOpenSeconds);
+        busy = false;
+    }
+
+    private IEnumerator TravelRoutine(int targetFloor, Transform player)
+    {
+        var target = GetRig(targetFloor);
+        if (target == null) yield break;
+
+        var current = GetRig(currentFloorNumber);
+        if (current == null) yield break;
+
+        if (requirePlayerInsideToTravel)
+        {
+            var inside = current.InsideSpawn != null ? current.InsideSpawn.position : current.transform.position;
+            if (Vector3.Distance(player.position, inside) > insideDistanceThreshold)
+            {
+                Debug.Log("[ElevatorSystem] Player not inside elevator; travel blocked.");
+                yield break;
+            }
+        }
+
+        busy = true;
+
+        current.CloseDoors();
+        yield return new WaitForSeconds(doorCloseSeconds);
+
+        yield return new WaitForSeconds(travelSeconds);
+
+        currentFloorNumber = targetFloor;
+
+        if (target.InsideSpawn != null)
+            TeleportPlayer(player, target.InsideSpawn.position, target.InsideSpawn.rotation);
+        else
+            TeleportPlayer(player, target.transform.position, player.rotation);
+
+        target.OpenDoors();
+        yield return new WaitForSeconds(doorOpenSeconds);
+
+        busy = false;
+    }
+
+    private static void TeleportPlayer(Transform player, Vector3 pos, Quaternion rot)
+    {
+        if (player == null) return;
+
+        var cc = player.GetComponent<CharacterController>();
+        if (cc != null) cc.enabled = false;
+
+        var rb = player.GetComponent<Rigidbody>();
+        if (rb != null)
+        {
+            rb.position = pos;
+            rb.rotation = rot;
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+        else
+        {
+            player.SetPositionAndRotation(pos, rot);
+        }
+
+        if (cc != null) cc.enabled = true;
+    }
+
+    private ElevatorFloorRig GetRig(int floorNumber)
+    {
+        foreach (var f in floors)
+        {
+            if (f != null && f.floorNumber == floorNumber)
+                return f.rig;
+        }
+        return null;
+    }
+}

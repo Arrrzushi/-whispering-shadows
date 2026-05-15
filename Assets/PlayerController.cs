@@ -42,8 +42,9 @@ public class PlayerController : MonoBehaviour
         }
 
         // --- Movement ---
-        float x = Input.GetAxis("Horizontal");
-        float z = Input.GetAxis("Vertical");
+        Vector2 moveInput = ReadMoveInput();
+        float x = moveInput.x;
+        float z = moveInput.y;
         Vector3 move = transform.right * x + transform.forward * z;
         cc.Move(move * moveSpeed * Time.deltaTime);
 
@@ -53,8 +54,9 @@ public class PlayerController : MonoBehaviour
         cc.Move(velocity * Time.deltaTime);
 
         // --- Mouse look ---
-        float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
-        float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
+        Vector2 look = ReadLookInput();
+        float mouseX = look.x * mouseSensitivity;
+        float mouseY = look.y * mouseSensitivity;
         xRotation -= mouseY;
         xRotation = Mathf.Clamp(xRotation, -90f, 90f);
 
@@ -62,5 +64,56 @@ public class PlayerController : MonoBehaviour
             cameraTransform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
 
         transform.Rotate(Vector3.up * mouseX);
+    }
+
+    private static Vector2 ReadMoveInput()
+    {
+        float x = Input.GetAxis("Horizontal");
+        float z = Input.GetAxis("Vertical");
+
+        if (Mathf.Abs(x) < 0.0001f && Mathf.Abs(z) < 0.0001f)
+        {
+#if ENABLE_INPUT_SYSTEM
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) x -= 1f;
+                if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) x += 1f;
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) z += 1f;
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) z -= 1f;
+            }
+#else
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) x -= 1f;
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) x += 1f;
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) z += 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) z -= 1f;
+#endif
+        }
+
+        x = Mathf.Clamp(x, -1f, 1f);
+        z = Mathf.Clamp(z, -1f, 1f);
+        return new Vector2(x, z);
+    }
+
+    private static Vector2 ReadLookInput()
+    {
+        float mx = Input.GetAxis("Mouse X");
+        float my = Input.GetAxis("Mouse Y");
+
+#if ENABLE_INPUT_SYSTEM
+        if (Mathf.Abs(mx) < 0.0001f && Mathf.Abs(my) < 0.0001f)
+        {
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            if (mouse != null)
+            {
+                Vector2 d = mouse.delta.ReadValue();
+                const float scale = 0.02f;
+                mx = d.x * scale;
+                my = d.y * scale;
+            }
+        }
+#endif
+
+        return new Vector2(mx, my);
     }
 }

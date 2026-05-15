@@ -1,0 +1,33 @@
+﻿using UnityEngine;
+
+public class ElevatorFloorRig : MonoBehaviour
+{
+    [SerializeField] private int floorNumber = 1;
+    [SerializeField] private ElevatorDoorSlide door;
+    [SerializeField] private Transform insideSpawn;
+    \n    [SerializeField] private ElevatorSfx sfx;\npublic int FloorNumber => floorNumber;
+    public Transform InsideSpawn => insideSpawn;
+    \n\n    public ElevatorSfx Sfx => sfx;\nprivate void Reset()
+    {
+        door = GetComponentInChildren<ElevatorDoorSlide>(true);\n        sfx = GetComponentInChildren<ElevatorSfx>(true);
+    }
+
+    public void SetFloorNumber(int value) => floorNumber = value;
+
+    \n\n    public void SetSfx(ElevatorSfx elevatorSfx) => sfx = elevatorSfx;\npublic void SetSpawns(Transform inside, Transform outside)
+    {
+        insideSpawn = inside;
+        outsideSpawn = outside;
+    }
+
+    public void OpenDoors()
+    {
+        if (door != null) door.Open();
+    }
+
+    public void CloseDoors()
+    {
+        if (door != null) door.Close();
+    }
+}
+

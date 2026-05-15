@@ -6,7 +6,7 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/_3DStealthGame/Tutorial_Demo/Demo_Scenes/MainMenu.unity
-    guid: e0afa25d30aeb924895fa68e23be7af2
+    path: Assets/CA3.unity
+    guid: cb34c30db16b3234785f65e162a7fd30
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0

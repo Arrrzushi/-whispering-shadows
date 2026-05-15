@@ -1,0 +1,65 @@
+﻿using UnityEngine;
+
+public class ElevatorButtonTrigger : MonoBehaviour
+{
+    public enum ButtonType
+    {
+        CallToThisFloor,
+        TravelToFloor
+    }
+
+    [SerializeField] private ButtonType type = ButtonType.CallToThisFloor;
+    [SerializeField] private int thisFloorNumber = 1;
+    [SerializeField] private int targetFloorNumber = 1;
+    [SerializeField] private string playerTag = "Player";
+    [SerializeField] private KeyCode key = KeyCode.E;
+
+    private Transform player;
+
+    private void OnTriggerEnter(Collider other)
+    {
+        if (!other.CompareTag(playerTag)) return;
+        player = other.transform;
+    }
+
+    private void OnTriggerExit(Collider other)
+    {
+        if (player != null && other.transform == player)
+            player = null;
+    }
+
+    private void Update()
+    {
+        if (player == null) return;
+        if (!Input.GetKeyDown(key)) return;
+
+        var sys = ElevatorSystem.Instance;\n\n        var sfx = GetComponentInParent<ElevatorSfx>();\n        sfx?.PlayButtonPress();
+        if (sys == null)
+        {
+            Debug.LogWarning("[ElevatorButtonTrigger] ElevatorSystem not found in scene.");
+            return;
+        }
+
+        if (type == ButtonType.CallToThisFloor)
+        {
+            sys.CallToFloor(thisFloorNumber);
+        }
+        else
+        {
+            sys.TravelPlayerToFloor(targetFloorNumber, player);
+        }
+    }
+
+    public void ConfigureCall(int floorNumber)
+    {
+        type = ButtonType.CallToThisFloor;
+        thisFloorNumber = floorNumber;
+    }
+
+    public void ConfigureTravel(int floorNumber)
+    {
+        type = ButtonType.TravelToFloor;
+        targetFloorNumber = floorNumber;
+    }
+}
+
