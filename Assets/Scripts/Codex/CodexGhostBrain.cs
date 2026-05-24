@@ -3,49 +3,90 @@ using UnityEngine;
 using UnityEngine.AI;
 
 [DisallowMultipleComponent]
-[RequireComponent(typeof(WhisperingShadows.GhostController))]
 public class CodexGhostBrain : MonoBehaviour
 {
-	public enum FloorBehavior
+	public enum GhostState
 	{
-		Floor1_NoiseHunter,
-		Floor2_PatrolPressure,
-		Floor3_CloseRangeStalker
+		Patrolling,
+		Investigating,
+		Chasing,
+		SearchingLastSeen,
+		LingeringAtDoor,
+		Returning
 	}
 
-	[SerializeField] private int floorNumber = 0; // 0 = auto
-	[SerializeField] private FloorBehavior behavior = FloorBehavior.Floor1_NoiseHunter;
-
-	[Header("Ranges")]
-	[SerializeField] private float detectDistance = 8f;
+	[Header("Detection")]
+	[SerializeField] private float sightRange = 14f;
+	[SerializeField] private float sightRangeCrouching = 7f;
+	[SerializeField] private float hearingRange = 20f;
 	[SerializeField] private float killDistance = 1.8f;
-	[SerializeField] private float floor1NoiseDelaySeconds = 3f;
+	[SerializeField] private float searchDuration = 5f;
+	[SerializeField] private float doorLingerDuration = 5f;
 
 	[Header("Movement")]
-	[SerializeField] private float moveSpeed = 2.5f;
-	[SerializeField] private float patrolRadius = 4.0f;
+	[SerializeField] private float walkSpeed = 2.2f;
+	[SerializeField] private float investigateSpeed = 3.0f;
+	[SerializeField] private float chaseSpeed = 5.5f;
+	[SerializeField] private float patrolRadius = 25f;
 
-	[Header("SFX (Resources/Audio/Ghost/)")]
+	[Header("SFX")]
 	[SerializeField] private string[] jumpscareResourceNames = { "jumpscare1", "jumpscare2", "jumpscare3" };
 
+	// State machine
+	private GhostState currentState;
+	private float stateTimer;
+	private Vector3 investigateTarget;
+	private Vector3 lastSeenPosition;
+
+	// References
 	private Transform player;
 	private CodexPlayerStance stance;
+	private CodexPlayerHide playerHide;
 	private CodexKillSequence kill;
 	private NavMeshAgent agent;
-	private Vector3 home;
-	private Vector3 patrolTarget;
-	private bool hasPatrolTarget;
-	private float nextPatrolPickTime;
+
+	// Patrol
+	private float patrolWaitTimer;
+	private bool waitingAtPatrolPoint;
+
+	// Door detection
+	private bool doorLingerTriggered;
+	private float doorCheckCooldown;
+
+	// Audio
+	private AudioSource whisperSource;
 
 	private void Awake()
 	{
-		home = transform.position;
 		agent = GetComponent<NavMeshAgent>();
-		if (agent != null)
+		if (agent == null)
+			agent = gameObject.AddComponent<NavMeshAgent>();
+
+		agent.speed = walkSpeed;
+		agent.acceleration = 8f;
+		agent.stoppingDistance = 0.3f;
+		agent.angularSpeed = 360f;
+		agent.radius = 0.5f;
+		agent.obstacleAvoidanceType = ObstacleAvoidanceType.HighQualityObstacleAvoidance;
+
+		// Ghost CAN open doors to check rooms
+		var doorOpener = GetComponent<CodexGhostDoorOpener>();
+		if (doorOpener == null) gameObject.AddComponent<CodexGhostDoorOpener>();
+
+		// Whisper audio — hearable from far away
+		whisperSource = gameObject.AddComponent<AudioSource>();
+		whisperSource.playOnAwake = false;
+		whisperSource.spatialBlend = 1f;
+		whisperSource.minDistance = 2f;
+		whisperSource.maxDistance = 25f;
+		whisperSource.rolloffMode = AudioRolloffMode.Linear;
+		whisperSource.loop = true;
+		whisperSource.volume = 0f;
+		var clip = Resources.Load<AudioClip>("Audio/Scares/whisper_ambient");
+		if (clip != null)
 		{
-			agent.speed = moveSpeed;
-			agent.stoppingDistance = 0.2f;
-			agent.angularSpeed = 360f;
+			whisperSource.clip = clip;
+			whisperSource.Play();
 		}
 	}
 
@@ -57,6 +98,8 @@ public class CodexGhostBrain : MonoBehaviour
 	private void OnDisable()
 	{
 		CodexNoiseSystem.OnNoise -= OnNoise;
+		if (agent != null && agent.isOnNavMesh)
+			agent.ResetPath();
 	}
 
 	private void Start()
@@ -66,181 +109,385 @@ public class CodexGhostBrain : MonoBehaviour
 		{
 			player = p.transform;
 			stance = p.GetComponent<CodexPlayerStance>();
+			if (stance == null) stance = p.AddComponent<CodexPlayerStance>();
 			kill = p.GetComponent<CodexKillSequence>();
 			if (kill == null) kill = p.AddComponent<CodexKillSequence>();
-			if (stance == null) stance = p.AddComponent<CodexPlayerStance>();
+			playerHide = p.GetComponent<CodexPlayerHide>();
+			if (playerHide == null) playerHide = p.AddComponent<CodexPlayerHide>();
 		}
 
-		if (floorNumber == 0)
-			floorNumber = GuessFloorFromY(transform.position.y);
-
-		behavior = floorNumber switch
-		{
-			1 => FloorBehavior.Floor1_NoiseHunter,
-			2 => FloorBehavior.Floor2_PatrolPressure,
-			3 => FloorBehavior.Floor3_CloseRangeStalker,
-			_ => FloorBehavior.Floor2_PatrolPressure
-		};
+		StartCoroutine(TryPlaceOnNavMesh());
 	}
+
+	private IEnumerator TryPlaceOnNavMesh()
+	{
+		yield return null;
+		yield return null;
+
+		for (int attempt = 0; attempt < 5; attempt++)
+		{
+			if (agent != null && !agent.isOnNavMesh)
+			{
+				if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 20f, NavMesh.AllAreas))
+				{
+					agent.Warp(hit.position);
+					Debug.Log($"[GhostBrain] Warped {gameObject.name} onto NavMesh at {hit.position} (attempt {attempt + 1})");
+					SetState(GhostState.Patrolling);
+					yield break;
+				}
+			}
+			else
+			{
+				SetState(GhostState.Patrolling);
+				yield break;
+			}
+			yield return new WaitForSeconds(2f);
+		}
+		Debug.LogWarning($"[GhostBrain] Could not place {gameObject.name} on NavMesh after 5 attempts.");
+	}
+
+	// ─── STATE MACHINE ────────────────────────────────────────────
+
+	private void SetState(GhostState newState)
+	{
+		if (currentState == newState) return;
+
+		currentState = newState;
+		stateTimer = 0f;
+		waitingAtPatrolPoint = false;
+
+		if (newState != GhostState.LingeringAtDoor)
+			doorLingerTriggered = false;
+
+		switch (newState)
+		{
+			case GhostState.Patrolling:
+				agent.speed = walkSpeed;
+				PickRandomPatrolPoint();
+				break;
+
+			case GhostState.Investigating:
+				agent.speed = investigateSpeed;
+				if (agent.isOnNavMesh)
+					agent.SetDestination(investigateTarget);
+				break;
+
+			case GhostState.Chasing:
+				agent.speed = chaseSpeed;
+				break;
+
+			case GhostState.SearchingLastSeen:
+				agent.speed = walkSpeed;
+				stateTimer = searchDuration;
+				if (agent.isOnNavMesh)
+					agent.SetDestination(lastSeenPosition);
+				break;
+
+			case GhostState.LingeringAtDoor:
+				if (agent.isOnNavMesh) agent.ResetPath();
+				agent.speed = 0f;
+				stateTimer = doorLingerDuration;
+				doorLingerTriggered = true;
+				break;
+
+			case GhostState.Returning:
+				agent.speed = walkSpeed;
+				PickRandomPatrolPoint();
+				break;
+		}
+	}
+
+	// ─── UPDATE ────────────────────────────────────────────────────
 
 	private void Update()
 	{
 		if (player == null) return;
+		if (kill != null && kill.IsDead) return;
 
-		float d = Vector3.Distance(transform.position, player.position);
+		float dist = Vector3.Distance(transform.position, player.position);
 
-		switch (behavior)
+		// 1. Kill check — only if ghost is FACING the player (can sneak behind it)
+		bool hidden = playerHide != null && playerHide.IsHidden;
+		if (!hidden && dist <= killDistance && IsFacingPlayer() && HasLineOfSight())
 		{
-			case FloorBehavior.Floor1_NoiseHunter:
-				// Only hunts when noise happens (handled in OnNoise).
-				LookAtPlayerIfClose(d, 6f);
-				// Kills only if player is standing (not crouching).
-				if (d <= killDistance && (stance == null || !stance.IsCrouching))
-					DoKill();
-				break;
-
-			case FloorBehavior.Floor2_PatrolPressure:
-				Patrol();
-				LookAtPlayerIfClose(d, 10f);
-				// If player is inside a room, let them "hide" and stop chasing.
-				if (IsPlayerInRoom())
-				{
-					// Walk away towards home.
-					if (Vector3.Distance(transform.position, home) > 0.8f)
-						Chase(home);
-					break;
-				}
-
-				if (d <= detectDistance)
-				{
-					Chase(player.position);
-					if (d <= killDistance)
-						DoKill();
-				}
-				break;
-
-			case FloorBehavior.Floor3_CloseRangeStalker:
-				// Stalker: doesn't chase unless very close.
-				Patrol();
-				LookAtPlayerIfClose(d, 10f);
-				if (d <= 1.5f)
-				{
-					Chase(player.position);
-					if (d <= killDistance)
-						DoKill();
-				}
-				break;
+			bool crouching = stance != null && stance.IsCrouching;
+			if (!crouching || dist < 1f)
+			{
+				DoKill();
+				return;
+			}
 		}
+
+		// 2. Y-distance gate — different floor, skip behavior
+		if (Mathf.Abs(player.position.y - transform.position.y) > 2.5f)
+		{
+			if (whisperSource != null) whisperSource.volume = 0f;
+			return;
+		}
+
+		// 3. Whisper audio
+		UpdateWhisper(dist);
+
+		// 4. Sight detection — from any state except lingering at door
+		if (currentState != GhostState.LingeringAtDoor && CheckSightDetection(dist))
+			SetState(GhostState.Chasing);
+
+		// 5. Door blocking check
+		CheckDoorBlocking();
+
+		// 6. State-specific behavior
+		switch (currentState)
+		{
+			case GhostState.Patrolling:       UpdatePatrolling(); break;
+			case GhostState.Investigating:    UpdateInvestigating(); break;
+			case GhostState.Chasing:          UpdateChasing(dist); break;
+			case GhostState.SearchingLastSeen: UpdateSearching(); break;
+			case GhostState.LingeringAtDoor:  UpdateLingering(); break;
+			case GhostState.Returning:        UpdateReturning(); break;
+		}
+	}
+
+	// ─── STATE HANDLERS ────────────────────────────────────────────
+
+	private void UpdatePatrolling()
+	{
+		if (!agent.isOnNavMesh) return;
+
+		if (waitingAtPatrolPoint)
+		{
+			patrolWaitTimer -= Time.deltaTime;
+			if (patrolWaitTimer <= 0f)
+			{
+				waitingAtPatrolPoint = false;
+				PickRandomPatrolPoint();
+			}
+			return;
+		}
+
+		if (!agent.pathPending && agent.remainingDistance < 1f)
+		{
+			waitingAtPatrolPoint = true;
+			patrolWaitTimer = Random.Range(2f, 5f);
+		}
+	}
+
+	private void UpdateInvestigating()
+	{
+		if (!agent.isOnNavMesh) return;
+
+		if (!agent.pathPending && agent.remainingDistance < 1.5f)
+		{
+			lastSeenPosition = investigateTarget;
+			SetState(GhostState.SearchingLastSeen);
+		}
+	}
+
+	private void UpdateChasing(float dist)
+	{
+		if (player == null) return;
+
+		lastSeenPosition = player.position;
+
+		if (agent.isOnNavMesh)
+			agent.SetDestination(player.position);
+
+		LookAtPlayer();
+
+		float effectiveRange = (stance != null && stance.IsCrouching) ? sightRange * 1.5f : sightRange * 1.5f;
+		if (!HasLineOfSight() || dist > effectiveRange)
+			SetState(GhostState.SearchingLastSeen);
+	}
+
+	private void UpdateSearching()
+	{
+		if (!agent.isOnNavMesh) return;
+
+		stateTimer -= Time.deltaTime;
+		if (stateTimer <= 0f)
+		{
+			SetState(GhostState.Patrolling);
+			return;
+		}
+
+		if (!agent.pathPending && agent.remainingDistance < 1f)
+		{
+			Vector2 r = Random.insideUnitCircle * 5f;
+			Vector3 searchPt = lastSeenPosition + new Vector3(r.x, 0f, r.y);
+			if (NavMesh.SamplePosition(searchPt, out NavMeshHit hit, 6f, NavMesh.AllAreas))
+				agent.SetDestination(hit.position);
+		}
+	}
+
+	private void UpdateLingering()
+	{
+		if (agent.isOnNavMesh && agent.hasPath)
+			agent.ResetPath();
+
+		stateTimer -= Time.deltaTime;
+
+		// Face toward where the player was last seen
+		Vector3 dir = lastSeenPosition - transform.position;
+		dir.y = 0f;
+		if (dir.sqrMagnitude > 0.01f)
+			transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), Time.deltaTime * 3f);
+
+		if (stateTimer <= 0f)
+			SetState(GhostState.Returning);
+	}
+
+	private void UpdateReturning()
+	{
+		if (!agent.isOnNavMesh) return;
+
+		if (!agent.pathPending && agent.remainingDistance < 1.5f)
+			SetState(GhostState.Patrolling);
+	}
+
+	// ─── DETECTION ─────────────────────────────────────────────────
+
+	private bool CheckSightDetection(float dist)
+	{
+		if (player == null) return false;
+		if (playerHide != null && playerHide.IsHidden) return false;
+
+		float effectiveRange = (stance != null && stance.IsCrouching) ? sightRangeCrouching : sightRange;
+		if (dist > effectiveRange) return false;
+
+		if (!HasLineOfSight()) return false;
+
+		lastSeenPosition = player.position;
+		return true;
+	}
+
+	private bool IsFacingPlayer()
+	{
+		if (player == null) return false;
+		Vector3 toPlayer = (player.position - transform.position);
+		toPlayer.y = 0f;
+		if (toPlayer.sqrMagnitude < 0.01f) return true;
+		// Dot > 0 means player is in front of ghost (within 180° forward arc)
+		return Vector3.Dot(transform.forward, toPlayer.normalized) > 0.2f;
+	}
+
+	private bool HasLineOfSight()
+	{
+		if (player == null) return false;
+		Vector3 origin = transform.position + Vector3.up * 1.2f;
+		Vector3 target = player.position + Vector3.up * 1.0f;
+		Vector3 dir = target - origin;
+
+		if (Physics.Raycast(origin, dir.normalized, out RaycastHit hit, dir.magnitude))
+			return hit.transform.root == player.root || hit.transform.CompareTag("Player");
+
+		return true;
 	}
 
 	private void OnNoise(CodexNoiseSystem.NoiseEvent e)
 	{
-		if (behavior != FloorBehavior.Floor1_NoiseHunter) return;
+		// Don't downgrade from chase or interrupt door linger
+		if (currentState == GhostState.Chasing || currentState == GhostState.LingeringAtDoor) return;
+
+		// Different floor
+		if (Mathf.Abs(e.position.y - transform.position.y) > 2.5f) return;
+
+		// Too far
+		float dist = Vector3.Distance(transform.position, e.position);
+		if (dist > hearingRange) return;
+
+		investigateTarget = e.position;
+		SetState(GhostState.Investigating);
+	}
+
+	// ─── DOOR DETECTION ────────────────────────────────────────────
+
+	private void CheckDoorBlocking()
+	{
+		if (currentState == GhostState.LingeringAtDoor) return;
+		if (doorLingerTriggered) return;
+		if (agent == null || !agent.isOnNavMesh || !agent.hasPath) return;
+
+		doorCheckCooldown -= Time.deltaTime;
+		if (doorCheckCooldown > 0f) return;
+		doorCheckCooldown = 0.3f;
+
+		Vector3 origin = transform.position + Vector3.up * 0.5f;
+		Vector3 target = agent.steeringTarget + Vector3.up * 0.5f;
+
+		if (!Physics.Linecast(origin, target, out RaycastHit hit)) return;
+		if (hit.transform.IsChildOf(transform)) return;
+		if (hit.transform.CompareTag("Player")) return;
+
+		var door = hit.transform.GetComponentInParent<WhisperingShadows.Interactables.HingedDoorInteractable>();
+		if (door != null && !door.IsOpen && !door.IsMoving)
+		{
+			SetState(GhostState.LingeringAtDoor);
+		}
+		else if (door == null && hit.collider != null && !hit.collider.isTrigger && hit.collider.attachedRigidbody == null)
+		{
+			// Wall blocking patrol path — pick a new destination
+			if (currentState == GhostState.Patrolling || currentState == GhostState.Returning)
+				PickRandomPatrolPoint();
+		}
+	}
+
+	// ─── PATROL ────────────────────────────────────────────────────
+
+	private void PickRandomPatrolPoint()
+	{
+		if (agent == null || !agent.isOnNavMesh) return;
+
+		// Pick from current position so ghost wanders across the whole floor
+		for (int i = 0; i < 5; i++)
+		{
+			Vector2 r = Random.insideUnitCircle * Random.Range(5f, patrolRadius);
+			Vector3 target = transform.position + new Vector3(r.x, 0f, r.y);
+
+			if (NavMesh.SamplePosition(target, out NavMeshHit hit, patrolRadius, NavMesh.AllAreas))
+			{
+				agent.SetDestination(hit.position);
+				return;
+			}
+		}
+	}
+
+	// ─── UTILITY ───────────────────────────────────────────────────
+
+	private void LookAtPlayer()
+	{
 		if (player == null) return;
-
-		// If noise is on another floor (far in Y), ignore.
-		if (Mathf.Abs(e.position.y - transform.position.y) > 3.5f) return;
-		StartCoroutine(Floor1HuntRoutine(e.position));
-	}
-
-	private IEnumerator Floor1HuntRoutine(Vector3 noisePos)
-	{
-		yield return new WaitForSeconds(floor1NoiseDelaySeconds);
-		Chase(noisePos);
-	}
-
-	private void Patrol()
-	{
-		if (Time.time < nextPatrolPickTime) return;
-		nextPatrolPickTime = Time.time + 2.5f;
-
-		if (agent == null || !agent.isOnNavMesh)
-		{
-			// Fallback: simple circle-ish wander if NavMesh isn't baked.
-			Vector3 dir = (transform.position - home);
-			dir.y = 0f;
-			if (dir.sqrMagnitude < 0.001f) dir = transform.right;
-			Vector3 tangent = Vector3.Cross(Vector3.up, dir.normalized);
-			Vector3 target = home + tangent * patrolRadius;
-			Chase(target);
-			return;
-		}
-
-		if (!hasPatrolTarget || Vector3.Distance(transform.position, patrolTarget) < 0.5f)
-		{
-			hasPatrolTarget = true;
-			Vector2 r = Random.insideUnitCircle * patrolRadius;
-			patrolTarget = home + new Vector3(r.x, 0f, r.y);
-			agent.SetDestination(patrolTarget);
-		}
-	}
-
-	private void Chase(Vector3 pos)
-	{
-		if (agent != null && agent.isOnNavMesh)
-		{
-			agent.speed = moveSpeed;
-			agent.SetDestination(pos);
-		}
-		else
-		{
-			// Fallback move (no navmesh)
-			Vector3 dir = (pos - transform.position);
-			dir.y = 0f;
-			if (dir.sqrMagnitude > 0.001f)
-				transform.position += dir.normalized * (moveSpeed * Time.deltaTime);
-		}
-	}
-
-	private void LookAtPlayerIfClose(float distance, float range)
-	{
-		if (distance > range) return;
 		Vector3 dir = player.position - transform.position;
 		dir.y = 0f;
-		if (dir.sqrMagnitude < 0.001f) return;
-		transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir.normalized), Time.deltaTime * 4f);
+		if (dir.sqrMagnitude > 0.001f)
+			transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), Time.deltaTime * 4f);
+	}
+
+	private void UpdateWhisper(float dist)
+	{
+		if (whisperSource == null) return;
+
+		float targetVol;
+		if (dist >= 25f)
+			targetVol = 0f;
+		else if (dist > 10f)
+			targetVol = (1f - dist / 25f) * 0.3f;
+		else
+			targetVol = Mathf.Lerp(0.3f, 1f, 1f - dist / 10f);
+
+		whisperSource.volume = Mathf.Lerp(whisperSource.volume, targetVol, Time.deltaTime * 2f);
 	}
 
 	private void DoKill()
 	{
 		if (kill == null || kill.IsDead) return;
-		kill.Kill(LoadRandomJumpscare());
+		kill.Kill(LoadRandomJumpscare(), transform);
 	}
 
 	private AudioClip LoadRandomJumpscare()
 	{
+		var primary = Resources.Load<AudioClip>("Audio/Ghost/jumpscare");
+		if (primary != null) return primary;
 		if (jumpscareResourceNames == null || jumpscareResourceNames.Length == 0) return null;
 		string name = jumpscareResourceNames[Random.Range(0, jumpscareResourceNames.Length)];
 		return Resources.Load<AudioClip>("Audio/Ghost/" + name);
-	}
-
-	private static int GuessFloorFromY(float y)
-	{
-		// Very rough heuristic for stacked floors. Adjust if your floor spacing differs.
-		if (y < 4f) return 1;
-		if (y < 10f) return 2;
-		return 3;
-	}
-
-	private bool IsPlayerInRoom()
-	{
-		if (player == null) return false;
-		var cols = Physics.OverlapSphere(player.position, 1.35f, ~0, QueryTriggerInteraction.Collide);
-		if (cols == null || cols.Length == 0) return false;
-
-		for (int i = 0; i < cols.Length; i++)
-		{
-			var c = cols[i];
-			if (c == null) continue;
-			var t = c.transform;
-			while (t != null)
-			{
-				var n = t.name;
-				if (!string.IsNullOrEmpty(n) && n.IndexOf("P_Module_DoorRoom_", System.StringComparison.OrdinalIgnoreCase) >= 0)
-					return true;
-				t = t.parent;
-			}
-		}
-		return false;
 	}
 }

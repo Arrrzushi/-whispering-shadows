@@ -31,6 +31,8 @@ namespace WhisperingShadows.Interactables
 
 		public string PromptText => _isOpen ? "Close Door" : "Open Door";
 		public Sprite PromptIcon => _isOpen ? closeIcon : openIcon;
+		public bool IsOpen => _isOpen;
+		public bool IsMoving => _isMoving;
 
 		private void Awake()
 		{
@@ -40,6 +42,11 @@ namespace WhisperingShadows.Interactables
 			_isOpen = startOpen;
 			if (startOpen)
 				transform.localRotation = _openLocalRot;
+
+			if (openSound == null)
+				openSound = Resources.Load<AudioClip>("Audio/Player/door_open");
+			if (closeSound == null)
+				closeSound = Resources.Load<AudioClip>("Audio/Player/door_close");
 		}
 
 		public void Interact(GameObject interactor)

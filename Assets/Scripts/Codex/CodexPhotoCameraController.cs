@@ -15,6 +15,12 @@ public class CodexPhotoCameraController : MonoBehaviour
     [SerializeField] private bool hasCamera = false;
     [SerializeField] private bool cameraModeActive = false;
 
+    [Header("Battery")]
+    [SerializeField] private int maxFilm = 30;
+    [SerializeField] private float batteryDrainPerSecond = 0.1f; // B&W mode drains battery
+    private int filmRemaining;
+    private float batteryCharge = 100f;
+
     [Header("Controls")]
     [SerializeField] private KeyCode toggleKey = KeyCode.C;
     [SerializeField] private int toggleMouseButton = 1; // Right click
@@ -102,12 +108,32 @@ public class CodexPhotoCameraController : MonoBehaviour
     {
         if (hasCamera && (IsTogglePressedThisFrame()))
         {
-            SetCameraMode(!cameraModeActive);
+            if (cameraModeActive)
+                SetCameraMode(false);
+            else if (batteryCharge > 0f)
+                SetCameraMode(true);
+            else
+                SetStatusTemporary("Battery dead!", 1.5f);
         }
 
-        if (hasCamera && cameraModeActive && IsShutterPressedThisFrame())
+        if (hasCamera && cameraModeActive)
         {
-            TakePhoto();
+            // Drain battery in B&W mode
+            batteryCharge -= batteryDrainPerSecond * Time.deltaTime;
+            if (batteryCharge <= 0f)
+            {
+                batteryCharge = 0f;
+                SetCameraMode(false);
+                SetStatusTemporary("Battery dead!", 2f);
+            }
+
+            if (IsShutterPressedThisFrame())
+            {
+                if (filmRemaining > 0)
+                    TakePhoto();
+                else
+                    SetStatusTemporary("No film left!", 1.5f);
+            }
         }
 
         if (statusText != null && statusUntilTime > 0f && Time.unscaledTime > statusUntilTime)
@@ -168,6 +194,8 @@ public class CodexPhotoCameraController : MonoBehaviour
     public void GiveCamera(GameObject cameraModelRoot = null)
     {
         hasCamera = true;
+        filmRemaining = maxFilm;
+        batteryCharge = 100f;
 
         if (cameraModelRoot != null)
         {
@@ -266,9 +294,10 @@ public class CodexPhotoCameraController : MonoBehaviour
 
     private void TakePhoto()
     {
+        filmRemaining--;
         photosTaken++;
         if (frameCounterText != null)
-            frameCounterText.text = $"FRAME {photosTaken:D4}";
+            frameCounterText.text = $"FILM {filmRemaining}/{maxFilm}";
 
         if (oneShotSource != null && shutterClip != null)
             oneShotSource.PlayOneShot(shutterClip, shutterVolume);
@@ -575,8 +604,10 @@ public class CodexPhotoCameraController : MonoBehaviour
         {
             if (!hasCamera)
                 statusText.text = "No Camera";
+            else if (cameraModeActive)
+                statusText.text = $"CAMERA [B/W]  Battery: {batteryCharge:F0}%  Film: {filmRemaining}";
             else
-                statusText.text = cameraModeActive ? "CAMERA [B/W]" : "Camera Ready (C / Right Click)";
+                statusText.text = "Camera Ready (C / Right Click)";
         }
 
         if (hintText != null)

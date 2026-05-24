@@ -1,0 +1,178 @@
+using UnityEngine;
+using UnityEngine.UI;
+
+/// <summary>
+/// Tracks photo evidence per floor and gates elevator access.
+/// Player must capture 5 photos on each floor before traveling to the next.
+/// Attaches to the Player object (added by CodexRuntimeSanity).
+/// </summary>
+[DisallowMultipleComponent]
+public class CodexFloorGateSystem : MonoBehaviour
+{
+    [SerializeField] private int requiredPhotosPerFloor = 5;
+
+    private int[] floorEvidence = new int[5]; // index 0 = floor 1
+    private int highestUnlockedFloor = 1; // Start with only floor 1 accessible
+
+    // HUD
+    private Canvas gateCanvas;
+    private Text evidenceText;
+    private Text floorUnlockText;
+    private float unlockMessageTimer;
+
+    public static CodexFloorGateSystem Instance { get; private set; }
+
+    public int HighestUnlockedFloor => highestUnlockedFloor;
+
+    private void Awake()
+    {
+        if (Instance != null && Instance != this) { Destroy(this); return; }
+        Instance = this;
+    }
+
+    private void OnEnable()
+    {
+        CodexPhotoCameraController.OnPhotoTakenGlobal += OnPhotoTaken;
+    }
+
+    private void OnDisable()
+    {
+        CodexPhotoCameraController.OnPhotoTakenGlobal -= OnPhotoTaken;
+    }
+
+    private void Start()
+    {
+        EnsureHud();
+        UpdateHud();
+    }
+
+    private void Update()
+    {
+        if (unlockMessageTimer > 0f)
+        {
+            unlockMessageTimer -= Time.deltaTime;
+            if (unlockMessageTimer <= 0f && floorUnlockText != null)
+                floorUnlockText.enabled = false;
+        }
+    }
+
+    /// <summary>
+    /// Called by ElevatorButtonTrigger to check if travel is allowed.
+    /// </summary>
+    public bool CanTravelToFloor(int targetFloor)
+    {
+        return targetFloor <= highestUnlockedFloor;
+    }
+
+    public int GetEvidenceOnFloor(int floor)
+    {
+        int idx = floor - 1;
+        if (idx < 0 || idx >= floorEvidence.Length) return 0;
+        return floorEvidence[idx];
+    }
+
+    public int GetCurrentFloor()
+    {
+        var sys = ElevatorSystem.Instance;
+        if (sys != null) return sys.CurrentFloorNumber;
+        float y = transform.position.y;
+        if (y < -7f) return 1;
+        if (y < -4f) return 2;
+        if (y < -1f) return 3;
+        return 4;
+    }
+
+    private void OnPhotoTaken(CodexPhotoCameraController controller)
+    {
+        // Count freshly captured targets by floor
+        var targets = FindObjectsOfType<CodexPhotoTarget>(true);
+        for (int f = 1; f <= 4; f++)
+        {
+            int count = 0;
+            foreach (var t in targets)
+            {
+                if (t != null && t.Captured && t.FloorNumber == f)
+                    count++;
+            }
+            int idx = f - 1;
+            if (idx < floorEvidence.Length)
+                floorEvidence[idx] = count;
+        }
+
+        // Check if we unlocked a new floor
+        for (int f = 1; f <= 3; f++)
+        {
+            int idx = f - 1;
+            if (floorEvidence[idx] >= requiredPhotosPerFloor && highestUnlockedFloor <= f)
+            {
+                highestUnlockedFloor = f + 1;
+                ShowFloorUnlockMessage(f + 1);
+                Debug.Log($"[FloorGate] Floor {f + 1} UNLOCKED! ({floorEvidence[idx]} evidence on floor {f})");
+            }
+        }
+
+        UpdateHud();
+    }
+
+    private void ShowFloorUnlockMessage(int floor)
+    {
+        if (floorUnlockText == null) return;
+        floorUnlockText.text = $"FLOOR {floor} UNLOCKED";
+        floorUnlockText.enabled = true;
+        unlockMessageTimer = 3f;
+    }
+
+    private void UpdateHud()
+    {
+        if (evidenceText == null) return;
+        int floor = GetCurrentFloor();
+        int evidence = GetEvidenceOnFloor(floor);
+        evidenceText.text = $"Evidence: {evidence}/{requiredPhotosPerFloor}  |  Floor {floor}";
+    }
+
+    private void EnsureHud()
+    {
+        if (gateCanvas != null) return;
+
+        var go = new GameObject("FloorGateHUD");
+        go.transform.SetParent(transform, false);
+
+        gateCanvas = go.AddComponent<Canvas>();
+        gateCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        gateCanvas.sortingOrder = 800;
+
+        var scaler = go.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        go.AddComponent<GraphicRaycaster>();
+
+        // Evidence counter (top-center)
+        evidenceText = CreateHudText("EvidenceCount", go.transform,
+            new Vector2(0.5f, 1f), new Vector2(0f, -50f), 22, new Color(0.9f, 0.9f, 0.9f, 0.8f));
+
+        // Floor unlock message (center)
+        floorUnlockText = CreateHudText("FloorUnlock", go.transform,
+            new Vector2(0.5f, 0.65f), Vector2.zero, 36, new Color(0.2f, 1f, 0.3f, 0.95f));
+        floorUnlockText.enabled = false;
+    }
+
+    private Text CreateHudText(string name, Transform parent, Vector2 anchor, Vector2 offset, int size, Color color)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        var rt = go.AddComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = anchor;
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = new Vector2(600f, 60f);
+        rt.anchoredPosition = offset;
+
+        var t = go.AddComponent<Text>();
+        t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
+              ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+        t.fontSize = size;
+        t.alignment = TextAnchor.MiddleCenter;
+        t.color = color;
+        t.raycastTarget = false;
+        return t;
+    }
+}

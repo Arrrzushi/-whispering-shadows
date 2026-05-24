@@ -5,12 +5,12 @@ using UnityEngine;
 public class CodexFloorDirector : MonoBehaviour
 {
 	[SerializeField] private bool applyFloorLighting = true;
-	[SerializeField] private bool spawnAbnormalities = true;
+	[SerializeField] private bool spawnAbnormalities = false; // Replaced by HauntDirector
 	[SerializeField] private bool spawnKeys = true;
 	[SerializeField] private bool spawnCrossbow = true;
 
 	[Header("Abnormalities")]
-	[SerializeField] private int abnormalitiesPerFloor = 2;
+	[SerializeField] private int abnormalitiesPerFloor = 5;
 	[SerializeField] private float abnormalityOffsetRadius = 4.2f;
 
 	[Header("Keys")]
@@ -128,14 +128,22 @@ public class CodexFloorDirector : MonoBehaviour
 			var box = go.AddComponent<BoxCollider>();
 			box.isTrigger = false;
 			box.center = Vector3.zero;
-			box.size = new Vector3(0.35f, 0.25f, 0.35f);
+			box.size = new Vector3(0.5f, 0.4f, 0.5f);
 
 			var pickup = go.AddComponent<CodexKeyPickupInteractable>();
 			SetField(pickup, "keyName", $"Key {i}");
 			SetField(pickup, "visualRoot", go);
 
-			// Report as a little noise so floor1 ghost can react.
-			CodexNoiseSystem.ReportNoise(go.transform.position, loudness: 0.6f, source: go);
+			// Small glow light so keys are visible in the dark
+			var lightGo = new GameObject("KeyGlow");
+			lightGo.transform.SetParent(go.transform, false);
+			lightGo.transform.localPosition = Vector3.up * 0.15f;
+			var keyLight = lightGo.AddComponent<Light>();
+			keyLight.type = LightType.Point;
+			keyLight.color = new Color(1f, 0.9f, 0.4f);
+			keyLight.range = 2f;
+			keyLight.intensity = 0.5f;
+			keyLight.shadows = LightShadows.None;
 		}
 	}
 

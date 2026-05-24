@@ -73,6 +73,20 @@ public class ElevatorButtonTrigger : MonoBehaviour, IInteractable
             return;
         }
 
+        // Floor gating — can't travel to a floor you haven't unlocked
+        if (type == ButtonType.TravelToFloor)
+        {
+            var gate = CodexFloorGateSystem.Instance;
+            if (gate != null && !gate.CanTravelToFloor(targetFloorNumber))
+            {
+                Debug.Log($"[ElevatorButton] Floor {targetFloorNumber} is LOCKED. Need more evidence.");
+                var ui = FindObjectOfType<WhisperingShadows.UI.SimpleOnScreenUI>();
+                if (ui != null)
+                    ui.ShowMessage($"Floor {targetFloorNumber} locked — collect more evidence!", 2f);
+                return;
+            }
+        }
+
         var sfx = GetComponentInParent<ElevatorSfx>();
         sfx?.PlayButtonPress();
 

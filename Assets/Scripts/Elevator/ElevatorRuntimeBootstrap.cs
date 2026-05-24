@@ -140,7 +140,15 @@ public class ElevatorRuntimeBootstrap : MonoBehaviour
 
         // SFX
         var sfx = lift.GetComponentInChildren<ElevatorSfx>(true);
-        if (sfx != null) rig.SetSfx(sfx);
+        if (sfx == null) sfx = lift.AddComponent<ElevatorSfx>();
+        sfx.SetClips(
+            Resources.Load<AudioClip>("Audio/Elevator/elevetoropen"),
+            Resources.Load<AudioClip>("Audio/Elevator/elevetoropen"),
+            Resources.Load<AudioClip>("Audio/Elevator/elevetording"),
+            Resources.Load<AudioClip>("Audio/Elevator/elevetorbuttonpress"),
+            Resources.Load<AudioClip>("Audio/Elevator/motorloop")
+        );
+        rig.SetSfx(sfx);
 
         // Fix cabin lights bleeding through walls — reduce range, enable shadows
         foreach (var light in lift.GetComponentsInChildren<Light>(true))

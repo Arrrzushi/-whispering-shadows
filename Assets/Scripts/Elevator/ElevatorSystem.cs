@@ -18,7 +18,7 @@ public class ElevatorSystem : MonoBehaviour
 
     [Header("Timing")]
     [SerializeField] private float doorCloseSeconds = 1.2f;
-    [SerializeField] private float travelSeconds = 2.5f;
+    [SerializeField] private float travelSeconds = 3.5f;
     [SerializeField] private float doorOpenSeconds = 1.2f;
     [SerializeField] private float doorHoldOpenSeconds = 5f;
 

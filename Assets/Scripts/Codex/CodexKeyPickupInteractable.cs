@@ -16,6 +16,8 @@ public class CodexKeyPickupInteractable : MonoBehaviour, IInteractable, IInterac
 	private void Awake()
 	{
 		if (visualRoot == null) visualRoot = gameObject;
+		if (pickupSfx == null)
+			pickupSfx = Resources.Load<AudioClip>("Audio/Scares/key_pickup");
 		EnsureCollider();
 	}
 

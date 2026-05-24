@@ -53,11 +53,27 @@ public class CodexPhotoObjectiveDirector : MonoBehaviour
 			if (requireLineOfSight)
 			{
 				var ray = new Ray(viewCam.transform.position, to.normalized);
-				if (!Physics.Raycast(ray, out var hit, dist + 0.2f, ~0, QueryTriggerInteraction.Ignore))
-					continue;
+				var hits = Physics.RaycastAll(ray, dist + 0.5f, ~0, QueryTriggerInteraction.Collide);
+				if (hits == null || hits.Length == 0) continue;
 
-				var hitTarget = hit.collider != null ? hit.collider.GetComponentInParent<CodexPhotoTarget>() : null;
-				if (hitTarget != t) continue;
+				float targetHitDist = float.MaxValue;
+				bool targetHit = false;
+				for (int j = 0; j < hits.Length; j++)
+				{
+					var hitTarget = hits[j].collider.GetComponentInParent<CodexPhotoTarget>();
+					if (hitTarget == t) { targetHitDist = hits[j].distance; targetHit = true; break; }
+				}
+				if (!targetHit) continue;
+
+				bool blocked = false;
+				for (int j = 0; j < hits.Length; j++)
+				{
+					if (hits[j].collider.isTrigger) continue;
+					var hitTarget = hits[j].collider.GetComponentInParent<CodexPhotoTarget>();
+					if (hitTarget != null) continue;
+					if (hits[j].distance < targetHitDist - 0.5f) { blocked = true; break; }
+				}
+				if (blocked) continue;
 			}
 
 			t.MarkCaptured();

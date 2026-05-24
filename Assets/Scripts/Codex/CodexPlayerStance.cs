@@ -15,6 +15,13 @@ public class CodexPlayerStance : MonoBehaviour
 	private Vector3 baseCenter;
 	private float baseMoveSpeed;
 
+	// Footstep noise for ghost detection
+	private float footstepNoiseTimer;
+	private const float WalkNoiseInterval = 1.5f;
+	private const float SprintNoiseInterval = 0.8f;
+	private const float WalkNoiseLoudness = 0.3f;
+	private const float SprintNoiseLoudness = 0.7f;
+
 	public bool IsCrouching { get; private set; }
 
 	private void Awake()
@@ -31,6 +38,25 @@ public class CodexPlayerStance : MonoBehaviour
 	{
 		bool wantsCrouch = IsCrouchInputActive();
 		SetCrouch(wantsCrouch);
+		EmitFootstepNoise();
+	}
+
+	private void EmitFootstepNoise()
+	{
+		if (IsCrouching) return;
+		if (cc == null || cc.velocity.sqrMagnitude < 0.5f) return;
+
+		float speed = cc.velocity.magnitude;
+		bool sprinting = speed > (baseMoveSpeed > 0.01f ? baseMoveSpeed * 1.1f : 4f);
+		float interval = sprinting ? SprintNoiseInterval : WalkNoiseInterval;
+		float loudness = sprinting ? SprintNoiseLoudness : WalkNoiseLoudness;
+
+		footstepNoiseTimer += Time.deltaTime;
+		if (footstepNoiseTimer >= interval)
+		{
+			footstepNoiseTimer = 0f;
+			CodexNoiseSystem.ReportNoise(transform.position, loudness, gameObject);
+		}
 	}
 
 	private bool IsCrouchInputActive()

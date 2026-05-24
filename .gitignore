@@ -66,3 +66,23 @@ crashlytics-build.properties
 # Temporary auto-generated Android Assets
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# Claude Code / MCP config
+.claude/
+.mcp.json
+
+# Temp scripts and folders
+commit-script.ps1
+start-mcp-unity.bat
+start-mcp-unity.sh
+MixamoUpload/
+img/
+new/
+
+# Backup files
+*.bak_gltfast
+
+# Misc docs not needed in repo
+CONTEXT.md
+Assets/GDD.md
+Assets/GDD.md.meta
