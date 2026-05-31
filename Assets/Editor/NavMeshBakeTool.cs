@@ -21,7 +21,8 @@ public static class NavMeshBakeTool
                 surface = go.AddComponent<NavMeshSurface>();
             }
 
-            // Use physics colliders and a tighter agent radius for narrow doorways
+            // Use physics colliders so walls/props actually block the NavMesh
+            // (RenderMeshes caused floor-1 ghost to compute paths through walls)
             surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
 
             var settings = surface.GetBuildSettings();
@@ -32,14 +33,17 @@ public static class NavMeshBakeTool
             surface.overrideVoxelSize = true;
             surface.voxelSize = 0.1f;
 
-            // Temporarily disable all door colliders so doorways are open during bake
+            // Temporarily disable all door colliders so doorways are open during bake.
+            // Find doors by hinge name since HingedDoorInteractable is only added at runtime.
             var disabledColliders = new List<Collider>();
-            var doors = Object.FindObjectsByType<WhisperingShadows.Interactables.HingedDoorInteractable>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
-
-            foreach (var door in doors)
+            foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                foreach (var col in door.GetComponentsInChildren<Collider>(true))
+                if (t == null) continue;
+                var n = t.name;
+                if (!n.EndsWith("_Hinge", System.StringComparison.OrdinalIgnoreCase)
+                    && !n.StartsWith("Door", System.StringComparison.OrdinalIgnoreCase)) continue;
+
+                foreach (var col in t.GetComponentsInChildren<Collider>(true))
                 {
                     if (col.enabled)
                     {

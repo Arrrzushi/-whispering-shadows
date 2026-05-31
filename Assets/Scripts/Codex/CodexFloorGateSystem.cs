@@ -14,6 +14,16 @@ public class CodexFloorGateSystem : MonoBehaviour
     private int[] floorEvidence = new int[5]; // index 0 = floor 1
     private int highestUnlockedFloor = 1; // Start with only floor 1 accessible
 
+    // --- Floor 3/4 sub-objectives (additive, never read by F1/F2 systems) ---
+    private bool hasTorch;
+    private bool hasGun;
+    private int patientsKilled;
+    public static event System.Action OnF3CompletedAllPatientsKilled;
+    public static event System.Action OnGunAcquired;
+    public bool HasTorch => hasTorch;
+    public bool HasGun => hasGun;
+    public int PatientsKilled => patientsKilled;
+
     // HUD
     private Canvas gateCanvas;
     private Text evidenceText;
@@ -33,11 +43,38 @@ public class CodexFloorGateSystem : MonoBehaviour
     private void OnEnable()
     {
         CodexPhotoCameraController.OnPhotoTakenGlobal += OnPhotoTaken;
+        CodexPatientNPC.OnPatientKilledGlobal += OnPatientKilled;
+        CodexHeldItemSwap.OnSlotChanged += OnSlotChanged;
     }
 
     private void OnDisable()
     {
         CodexPhotoCameraController.OnPhotoTakenGlobal -= OnPhotoTaken;
+        CodexPatientNPC.OnPatientKilledGlobal -= OnPatientKilled;
+        CodexHeldItemSwap.OnSlotChanged -= OnSlotChanged;
+    }
+
+    private void OnSlotChanged(CodexHeldItemSwap.Slot oldSlot, CodexHeldItemSwap.Slot newSlot)
+    {
+        if (newSlot == CodexHeldItemSwap.Slot.Torch) hasTorch = true;
+        if (newSlot == CodexHeldItemSwap.Slot.Gun && !hasGun)
+        {
+            hasGun = true;
+            OnGunAcquired?.Invoke();
+            Debug.Log("[FloorGate] Gun acquired — F4 phase 1 cleared.");
+        }
+    }
+
+    private void OnPatientKilled(CodexPatientNPC who)
+    {
+        patientsKilled++;
+        Debug.Log($"[FloorGate] Patient killed ({patientsKilled} total).");
+        // F3 is cleared when all 5 patients are down.
+        if (patientsKilled >= 5)
+        {
+            OnF3CompletedAllPatientsKilled?.Invoke();
+            Debug.Log("[FloorGate] All 5 F3 patients down — F4 transitions to Phase 2.");
+        }
     }
 
     private void Start()
@@ -64,6 +101,16 @@ public class CodexFloorGateSystem : MonoBehaviour
         return targetFloor <= highestUnlockedFloor;
     }
 
+    public void UnlockUpToFloor(int floor)
+    {
+        if (floor > highestUnlockedFloor)
+        {
+            highestUnlockedFloor = floor;
+            UpdateHud();
+            Debug.Log($"[FloorGate] Test unlock: floors 1-{floor} accessible.");
+        }
+    }
+
     public int GetEvidenceOnFloor(int floor)
     {
         int idx = floor - 1;
@@ -73,8 +120,6 @@ public class CodexFloorGateSystem : MonoBehaviour
 
     public int GetCurrentFloor()
     {
-        var sys = ElevatorSystem.Instance;
-        if (sys != null) return sys.CurrentFloorNumber;
         float y = transform.position.y;
         if (y < -7f) return 1;
         if (y < -4f) return 2;

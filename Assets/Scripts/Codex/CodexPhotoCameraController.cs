@@ -251,6 +251,33 @@ public class CodexPhotoCameraController : MonoBehaviour
         RefreshPresentation();
     }
 
+    // Floor 3/4 hand-swap support — when stowed, the camera behaves as if not held
+    // (no toggle, no shutter, no HUD). Restores cleanly when un-stowed.
+    private bool stowed;
+    private bool stowedRememberedHadCamera;
+
+    public bool IsStowed => stowed;
+
+    public void SetStowed(bool stow)
+    {
+        if (stow == stowed) return;
+
+        if (stow)
+        {
+            stowedRememberedHadCamera = hasCamera;
+            if (cameraModeActive) SetCameraMode(false);
+            hasCamera = false;
+            stowed = true;
+        }
+        else
+        {
+            hasCamera = stowedRememberedHadCamera;
+            stowed = false;
+        }
+
+        RefreshPresentation();
+    }
+
     private void RefreshPresentation()
     {
         if (bwVolume != null)

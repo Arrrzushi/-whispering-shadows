@@ -52,6 +52,7 @@ public class CodexRuntimeSanity : MonoBehaviour
         EnsureChildGhostRuntime();
         EnsurePlayerStanceRuntime();
         EnsureBedHideSpots();
+        FixShadowOverload();
 
         Debug.Log($"[CodexRuntimeSanity] Start OK. timeScale={Time.timeScale:0.###} pause={AudioListener.pause} volume={AudioListener.volume:0.###}");
     }
@@ -72,7 +73,6 @@ public class CodexRuntimeSanity : MonoBehaviour
         {
             var allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
             int added = 0;
-            int disabled = 0;
 
             foreach (var t in allTransforms)
             {
@@ -89,37 +89,24 @@ public class CodexRuntimeSanity : MonoBehaviour
                     continue;
                 }
 
-                // Disable legacy waypoint patrol — uses Rigidbody.MovePosition through walls
                 var patrol = go.GetComponent("WaypointPatrol") as MonoBehaviour;
                 if (patrol == null)
                     patrol = go.GetComponent<StealthGame.WaypointPatrol>() as MonoBehaviour;
                 if (patrol != null)
-                {
                     patrol.enabled = false;
-                    disabled++;
-                    Debug.Log("[CodexRuntimeSanity] Disabled WaypointPatrol on " + go.name);
-                }
 
                 var rb = go.GetComponent<Rigidbody>();
                 if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }
 
-                var fgv = go.GetComponent<CodexFloatingGhostVisual>();
-                if (fgv == null)
-                {
-                    fgv = go.AddComponent<CodexFloatingGhostVisual>();
-                    fgv.Build();
-                }
-
-                if (go.GetComponent<CodexHorrorGhostGlide>() == null)
-                    go.AddComponent<CodexHorrorGhostGlide>();
+                foreach (var col in go.GetComponentsInChildren<Collider>(true))
+                    col.isTrigger = true;
 
                 if (go.GetComponent<UnityEngine.AI.NavMeshAgent>() == null)
                 {
                     var agent = go.AddComponent<UnityEngine.AI.NavMeshAgent>();
-                    agent.radius = 0.5f;
-                    agent.height = 2f;
-                    agent.obstacleAvoidanceType = UnityEngine.AI.ObstacleAvoidanceType.HighQualityObstacleAvoidance;
-                    Debug.Log("[CodexRuntimeSanity] Added NavMeshAgent to " + go.name);
+                    agent.radius = 0.15f;
+                    agent.height = 1.8f;
+                    agent.obstacleAvoidanceType = UnityEngine.AI.ObstacleAvoidanceType.NoObstacleAvoidance;
                 }
 
                 if (go.GetComponent<CodexGhostBrain>() == null)
@@ -130,23 +117,12 @@ public class CodexRuntimeSanity : MonoBehaviour
 
                 if (go.GetComponent<CodexGhostDoorOpener>() == null)
                     go.AddComponent<CodexGhostDoorOpener>();
-
-                // Verify NavMesh at ghost position
-                if (!UnityEngine.AI.NavMesh.SamplePosition(go.transform.position, out _, 5f, UnityEngine.AI.NavMesh.AllAreas))
-                    Debug.LogWarning("[CodexRuntimeSanity] No NavMesh near " + go.name + " at " + go.transform.position + ". Bake via Tools > NavMesh > Bake Scene NavMesh");
             }
 
             if (added > 0)
                 Debug.Log("[CodexRuntimeSanity] Added CodexGhostBrain to " + added + " ghost(s).");
-            else
-                Debug.LogWarning("[CodexRuntimeSanity] Found 0 Demo_Ghost objects to set up! (searched " + allTransforms.Length + " transforms)");
-            if (disabled > 0)
-                Debug.Log("[CodexRuntimeSanity] Disabled WaypointPatrol on " + disabled + " ghost(s).");
         }
-        catch (System.Exception e)
-        {
-            Debug.LogError("[CodexRuntimeSanity] Ghost setup failed: " + e.Message + "\n" + e.StackTrace);
-        }
+        catch { }
     }
 
     private void EnsureChildGhostRuntime()
@@ -191,6 +167,42 @@ public class CodexRuntimeSanity : MonoBehaviour
                 gameObject.AddComponent<CodexTerraceEscape>();
             if (GetComponent<WhisperingShadows.Systems.Inventory>() == null)
                 gameObject.AddComponent<WhisperingShadows.Systems.Inventory>();
+            if (GetComponent<CodexFloorCuller>() == null)
+                gameObject.AddComponent<CodexFloorCuller>();
+
+            // Floor 3/4 systems — additive, never touch F1/F2 components or NavMesh.
+            if (GetComponent<CodexHeldItemSwap>() == null)
+                gameObject.AddComponent<CodexHeldItemSwap>();
+            if (GetComponent<CodexMeatHolder>() == null)
+                gameObject.AddComponent<CodexMeatHolder>();
+            if (GetComponent<CodexMeatThrowable>() == null)
+                gameObject.AddComponent<CodexMeatThrowable>();
+        }
+        catch { }
+
+        EnsureFloor34Singletons();
+        return;
+    }
+
+    private void EnsureFloor34Singletons()
+    {
+        try
+        {
+            if (FindObjectOfType<CodexSlowElevator>() == null)
+            {
+                var go = new GameObject("Codex_SlowElevator");
+                go.AddComponent<CodexSlowElevator>();
+            }
+            if (FindObjectOfType<CodexFloor4DarkDirector>() == null)
+            {
+                var go = new GameObject("Codex_Floor4DarkDirector");
+                go.AddComponent<CodexFloor4DarkDirector>();
+            }
+            if (FindObjectOfType<CodexFloor4RoomLock>() == null)
+            {
+                var go = new GameObject("Codex_Floor4RoomLock");
+                go.AddComponent<CodexFloor4RoomLock>();
+            }
         }
         catch { }
     }
@@ -257,6 +269,7 @@ public class CodexRuntimeSanity : MonoBehaviour
                 if (go == null) continue;
                 if (!go.scene.IsValid()) continue;
                 if (!go.name.EndsWith("_Hinge", System.StringComparison.OrdinalIgnoreCase)) continue;
+                if (go.name.IndexOf("doorroom", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 if (go.GetComponent<IInteractable>() != null) continue;
                 if (go.transform.childCount == 0) continue;
 
@@ -431,8 +444,7 @@ public class CodexRuntimeSanity : MonoBehaviour
 
                 var go = t.gameObject;
 
-                // Add a small trigger collider for E-key interaction
-                // Don't touch existing colliders — bed stays solid
+                // Trigger collider for E-key interaction
                 bool hasTrigger = false;
                 foreach (var c in go.GetComponents<Collider>())
                     if (c.isTrigger) hasTrigger = true;
@@ -461,5 +473,23 @@ public class CodexRuntimeSanity : MonoBehaviour
         {
             Debug.LogError("[CodexRuntimeSanity] Bed setup failed: " + e.Message);
         }
+    }
+
+    private static void FixShadowOverload()
+    {
+        var lights = FindObjectsOfType<Light>(true);
+        int disabled = 0;
+        foreach (var light in lights)
+        {
+            if (light == null) continue;
+            if (light.type == LightType.Directional) continue;
+            if (light.shadows == LightShadows.None) continue;
+
+            light.shadows = LightShadows.None;
+            disabled++;
+        }
+
+        if (disabled > 0)
+            Debug.Log($"[CodexRuntimeSanity] Disabled shadows on {disabled} point/spot lights to fix shadow atlas overflow.");
     }
 }

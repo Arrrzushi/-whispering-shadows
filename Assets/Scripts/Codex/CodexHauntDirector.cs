@@ -73,9 +73,14 @@ public class CodexHauntDirector : MonoBehaviour
     private void Start()
     {
         phaseTimer = quietPhaseDuration;
-        // Evidence is now pre-placed in the scene via editor tool
-        // (Tools > Evidence > Spawn All 20 Evidence Pieces)
-        // No runtime spawning needed.
+
+        // Only spawn evidence at runtime if none exist in the scene already
+        // (editor tool Tools > Evidence > Spawn All places them under EVIDENCE_ROOT)
+        var existing = FindObjectsOfType<CodexPhotoTarget>(true);
+        if (existing != null && existing.Length > 0)
+            Debug.Log($"[HauntDirector] {existing.Length} evidence pieces already in scene — skipping runtime spawn.");
+        else
+            SpawnAllEvents();
     }
 
     private void Update()

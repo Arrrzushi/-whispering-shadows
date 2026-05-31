@@ -4,16 +4,7 @@ using WhisperingShadows.UI;
 [DisallowMultipleComponent]
 public class CodexPhotoObjectiveDirector : MonoBehaviour
 {
-	[SerializeField] private float maxCaptureDistance = 12f;
-	[SerializeField] private bool requireLineOfSight = true;
-
-	private Camera viewCam;
-
-	private void Awake()
-	{
-		viewCam = GetComponentInChildren<Camera>(true);
-		if (viewCam == null) viewCam = Camera.main;
-	}
+	[SerializeField] private float maxCaptureDistance = 10f;
 
 	private void OnEnable()
 	{
@@ -25,66 +16,65 @@ public class CodexPhotoObjectiveDirector : MonoBehaviour
 		CodexPhotoCameraController.OnPhotoTakenGlobal -= OnPhotoTaken;
 	}
 
+	private int GetCurrentFloor()
+	{
+		float y = transform.position.y;
+		if (y < -7f) return 1;
+		if (y < -4f) return 2;
+		if (y < -1f) return 3;
+		return 4;
+	}
+
 	private void OnPhotoTaken(CodexPhotoCameraController controller)
 	{
 		if (controller == null) return;
-		if (viewCam == null) viewCam = Camera.main;
-		if (viewCam == null) return;
+
+		var cam = Camera.main;
+		if (cam == null) return;
+
+		Vector3 camPos = cam.transform.position;
+		Vector3 camFwd = cam.transform.forward;
+		int currentFloor = GetCurrentFloor();
 
 		var targets = FindObjectsOfType<CodexPhotoTarget>(true);
 		if (targets == null || targets.Length == 0) return;
 
-		int capturedNow = 0;
+		// Find the SINGLE best target: closest, in front, on this floor
+		CodexPhotoTarget bestTarget = null;
+		float bestDist = float.MaxValue;
 
 		for (int i = 0; i < targets.Length; i++)
 		{
 			var t = targets[i];
 			if (t == null || t.Captured) continue;
 
+			// Must be on the same floor
+			if (t.FloorNumber != currentFloor) continue;
+
 			Vector3 pos = t.transform.position;
-			Vector3 to = pos - viewCam.transform.position;
+			Vector3 to = pos - camPos;
 			float dist = to.magnitude;
+
 			if (dist > maxCaptureDistance) continue;
 
-			Vector3 vp = viewCam.WorldToViewportPoint(pos);
-			if (vp.z <= 0.01f) continue;
-			if (vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f) continue;
+			// Must be in front of camera (within ~45 degree cone)
+			float dot = Vector3.Dot(camFwd, to.normalized);
+			if (dot < 0.5f) continue;
 
-			if (requireLineOfSight)
+			// Pick the closest qualifying target
+			if (dist < bestDist)
 			{
-				var ray = new Ray(viewCam.transform.position, to.normalized);
-				var hits = Physics.RaycastAll(ray, dist + 0.5f, ~0, QueryTriggerInteraction.Collide);
-				if (hits == null || hits.Length == 0) continue;
-
-				float targetHitDist = float.MaxValue;
-				bool targetHit = false;
-				for (int j = 0; j < hits.Length; j++)
-				{
-					var hitTarget = hits[j].collider.GetComponentInParent<CodexPhotoTarget>();
-					if (hitTarget == t) { targetHitDist = hits[j].distance; targetHit = true; break; }
-				}
-				if (!targetHit) continue;
-
-				bool blocked = false;
-				for (int j = 0; j < hits.Length; j++)
-				{
-					if (hits[j].collider.isTrigger) continue;
-					var hitTarget = hits[j].collider.GetComponentInParent<CodexPhotoTarget>();
-					if (hitTarget != null) continue;
-					if (hits[j].distance < targetHitDist - 0.5f) { blocked = true; break; }
-				}
-				if (blocked) continue;
+				bestDist = dist;
+				bestTarget = t;
 			}
-
-			t.MarkCaptured();
-			capturedNow++;
-			if (SimpleOnScreenUI.Instance != null)
-				SimpleOnScreenUI.Instance.ShowMessage("Photo captured: " + t.TargetId, 2f);
 		}
 
-		if (capturedNow > 0)
+		if (bestTarget != null)
 		{
-			Debug.Log("[CodexPhotoObjectiveDirector] Captured " + capturedNow + " target(s).");
+			bestTarget.MarkCaptured();
+			Debug.Log($"[PhotoCapture] CAPTURED: {bestTarget.TargetId} Floor={bestTarget.FloorNumber} dist={bestDist:F1}");
+			if (SimpleOnScreenUI.Instance != null)
+				SimpleOnScreenUI.Instance.ShowMessage("Evidence captured!", 2f);
 		}
 	}
 }

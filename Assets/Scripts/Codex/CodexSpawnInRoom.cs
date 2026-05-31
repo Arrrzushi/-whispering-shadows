@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 [DefaultExecutionOrder(-1000)]
@@ -40,7 +41,10 @@ public class CodexSpawnInRoom : MonoBehaviour
             if (cam != null && !cam.HasCamera)
                 cam.GiveCamera();
 
-            Debug.Log($"[CodexSpawnInRoom] Test spawn on Floor {testFloor} at {pos} (camera given)");
+            // Unlock all floors up to testFloor so evidence counter works
+            StartCoroutine(UnlockTestFloors(testFloor));
+
+            Debug.Log($"[CodexSpawnInRoom] Test spawn on Floor {testFloor} at {pos} (camera given, floors unlocked)");
             return;
         }
 
@@ -84,5 +88,23 @@ public class CodexSpawnInRoom : MonoBehaviour
         {
             transform.position = position;
         }
+    }
+
+    private IEnumerator UnlockTestFloors(int upToFloor)
+    {
+        yield return null;
+        yield return null;
+
+        var gate = CodexFloorGateSystem.Instance;
+        if (gate == null)
+            gate = FindObjectOfType<CodexFloorGateSystem>(true);
+        if (gate == null)
+        {
+            Debug.LogWarning("[CodexSpawnInRoom] No FloorGateSystem found — can't unlock test floors.");
+            yield break;
+        }
+
+        gate.UnlockUpToFloor(upToFloor);
+        Debug.Log($"[CodexSpawnInRoom] Test mode: unlocked floors 1-{upToFloor}");
     }
 }

@@ -51,6 +51,8 @@ public class CodexChildGhost : MonoBehaviour
 
 	private List<CodexBedHideInteractable> bedsToCheck = new List<CodexBedHideInteractable>();
 	private int currentBedIndex;
+	private float bedLookTimer;
+	private bool atBedside;
 
 	private AudioSource srcCounting;
 	private AudioSource srcFootsteps;
@@ -362,13 +364,22 @@ public class CodexChildGhost : MonoBehaviour
 		}
 
 		float currentSpeed = cameraAimedAtMe ? chaseSpeed * cameraSlowMultiplier : chaseSpeed;
-		MoveTo(player.position, currentSpeed);
+
+		if (hidden)
+		{
+			// Player is hidden — stop chasing, don't walk up to them
+			StopMoving();
+		}
+		else
+		{
+			MoveTo(player.position, currentSpeed);
+
+			if (d <= killDistance)
+				DoKill();
+		}
 
 		if (Time.frameCount % 60 == 0)
-			Debug.Log($"[CodexChildGhost] CHASING dist={d:F1} speed={currentSpeed:F1} vel={agent.velocity.magnitude:F1} hasPath={agent.hasPath}");
-
-		if (!hidden && d <= killDistance)
-			DoKill();
+			Debug.Log($"[CodexChildGhost] CHASING dist={d:F1} speed={currentSpeed:F1} hidden={hidden}");
 	}
 
 	// --- STATE: STUNNED ---
@@ -389,14 +400,14 @@ public class CodexChildGhost : MonoBehaviour
 		bool hidden = playerHide != null && playerHide.IsHidden;
 		if (!hidden)
 		{
+			atBedside = false;
 			EnterState(State.Chasing);
 			return;
 		}
 
-		float currentSpeed = cameraAimedAtMe ? walkSpeed * cameraSlowMultiplier : walkSpeed;
-
 		if (bedsToCheck.Count == 0 || currentBedIndex >= bedsToCheck.Count)
 		{
+			atBedside = false;
 			EnterState(State.Returning);
 			return;
 		}
@@ -404,16 +415,53 @@ public class CodexChildGhost : MonoBehaviour
 		var bed = bedsToCheck[currentBedIndex];
 		if (bed == null)
 		{
+			atBedside = false;
 			currentBedIndex++;
 			return;
 		}
 
 		Vector3 bedPos = bed.transform.position;
-		float distToBed = Vector3.Distance(transform.position, bedPos);
+		Vector3 dirToBed = bedPos - transform.position;
+		dirToBed.y = 0f;
+		float distToBed = dirToBed.magnitude;
 
-		MoveTo(bedPos, currentSpeed);
+		if (!atBedside)
+		{
+			// Walk toward the bed, stop 1.8m away
+			Vector3 stopPos = distToBed > 1.8f
+				? bedPos - dirToBed.normalized * 1.8f
+				: transform.position;
 
-		if (distToBed < 2f)
+			float distToStop = Vector3.Distance(transform.position, stopPos);
+			if (distToStop > 0.4f)
+			{
+				float currentSpeed = cameraAimedAtMe ? walkSpeed * cameraSlowMultiplier : walkSpeed;
+				MoveTo(stopPos, currentSpeed);
+				return;
+			}
+
+			// Arrived at bedside — start looking around
+			atBedside = true;
+			bedLookTimer = 5.5f;
+			StopMoving();
+		}
+
+		// At bedside — idle and look around
+		StopMoving();
+		if (anim != null && !string.IsNullOrEmpty(speedParam))
+			anim.SetFloat(speedParam, 0f);
+
+		// Slowly look left and right (ping-pong rotation)
+		float lookAngle = Mathf.Sin(bedLookTimer * 1.8f) * 55f;
+		Vector3 bedDir = dirToBed.magnitude > 0.1f ? dirToBed.normalized : transform.forward;
+		Quaternion baseRot = Quaternion.LookRotation(bedDir);
+		Quaternion lookRot = baseRot * Quaternion.Euler(0f, lookAngle, 0f);
+		transform.rotation = Quaternion.Slerp(transform.rotation, lookRot, Time.deltaTime * 3f);
+
+		bedLookTimer -= Time.deltaTime;
+
+		// Halfway through the look, check if player is under THIS bed
+		if (bedLookTimer <= 2.5f && bedLookTimer > 2.3f)
 		{
 			float playerDistToBed = Vector3.Distance(player.position, bedPos);
 			if (hidden && playerDistToBed < 3f)
@@ -421,6 +469,11 @@ public class CodexChildGhost : MonoBehaviour
 				DoKill(true);
 				return;
 			}
+		}
+
+		if (bedLookTimer <= 0f)
+		{
+			atBedside = false;
 			currentBedIndex++;
 		}
 	}
@@ -488,6 +541,7 @@ public class CodexChildGhost : MonoBehaviour
 				if (srcCounting != null) srcCounting.Stop();
 				GatherNearbyBeds();
 				currentBedIndex = 0;
+				atBedside = false;
 				break;
 
 			case State.Returning:
