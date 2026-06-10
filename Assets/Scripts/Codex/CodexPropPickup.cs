@@ -39,13 +39,16 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 		switch (kind)
 		{
 			case PickupKind.Torch:
+				// Save THIS world prop as the template — so when the player drops the torch later
+				// it spawns the same model (not a primitive cube).
+				if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Torch, gameObject);
 				if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Torch);
 				Destroy(gameObject);
 				break;
 
 			case PickupKind.Gun:
+				if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Gun, gameObject);
 				if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Gun);
-				// On first pickup, grant ammo
 				var gun = (interactor != null ? interactor.GetComponent<CodexGunController>() : null)
 				       ?? Object.FindObjectOfType<CodexGunController>();
 				if (gun != null) gun.OnGunPickedUp();
@@ -53,6 +56,7 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 				break;
 
 			case PickupKind.Camera:
+				if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Camera, gameObject);
 				if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Camera);
 				Destroy(gameObject);
 				break;

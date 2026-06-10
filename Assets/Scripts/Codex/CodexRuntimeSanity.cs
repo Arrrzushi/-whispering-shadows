@@ -13,8 +13,20 @@ public class CodexRuntimeSanity : MonoBehaviour
     [SerializeField] private bool fixCameraPickupCollider = true;
     [SerializeField] private bool fixElevatorCabinFloors = true;
 
+    [Header("Performance")]
+    [Tooltip("Strip stack traces from Log/Warning messages. Unity builds a full managed stack trace for EVERY log line, which is extremely expensive. When something spams logs every frame (URP shadow-atlas overflow, NavMesh warnings) this is what freezes the editor. Errors keep their stack trace so real bugs are still debuggable.")]
+    [SerializeField] private bool stripLogStackTraces = true;
+
     private void Start()
     {
+        if (stripLogStackTraces)
+        {
+            // ExtractStackTrace() is the real cost behind per-frame log spam freezing the editor.
+            Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            Application.SetStackTraceLogType(LogType.Warning, StackTraceLogType.None);
+            // Keep Error stack traces — real exceptions should stay debuggable.
+        }
+
         if (forceTimeScaleToOne && Time.timeScale == 0f)
         {
             Debug.LogWarning("[CodexRuntimeSanity] Time.timeScale was 0 at game start. Forcing to 1 so movement works.");
@@ -157,6 +169,8 @@ public class CodexRuntimeSanity : MonoBehaviour
                 gameObject.AddComponent<CodexPhotoObjectiveDirector>();
             if (GetComponent<CodexFearEffects>() == null)
                 gameObject.AddComponent<CodexFearEffects>();
+            if (GetComponent<CodexVisionBlur>() == null)
+                gameObject.AddComponent<CodexVisionBlur>();
             if (GetComponent<CodexFloorGateSystem>() == null)
                 gameObject.AddComponent<CodexFloorGateSystem>();
             if (GetComponent<CodexJournalUI>() == null)

@@ -19,7 +19,9 @@ public class CodexFloorGateSystem : MonoBehaviour
     private bool hasGun;
     private int patientsKilled;
     public static event System.Action OnF3CompletedAllPatientsKilled;
+    public static event System.Action OnFloor3EvidenceComplete; // all 5 F3 photos captured -> F4 lights + rooms unlock
     public static event System.Action OnGunAcquired;
+    private bool f3EvidenceDone;
     public bool HasTorch => hasTorch;
     public bool HasGun => hasGun;
     public int PatientsKilled => patientsKilled;
@@ -142,6 +144,14 @@ public class CodexFloorGateSystem : MonoBehaviour
             int idx = f - 1;
             if (idx < floorEvidence.Length)
                 floorEvidence[idx] = count;
+        }
+
+        // Floor 3 fully photographed -> Floor 4 leaves pitch-black and its rooms open.
+        if (!f3EvidenceDone && floorEvidence[2] >= requiredPhotosPerFloor)
+        {
+            f3EvidenceDone = true;
+            OnFloor3EvidenceComplete?.Invoke();
+            Debug.Log("[FloorGate] All 5 Floor-3 evidence captured — Floor 4 lights + rooms unlock.");
         }
 
         // Check if we unlocked a new floor

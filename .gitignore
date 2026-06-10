@@ -82,6 +82,12 @@ new/
 # Backup files
 *.bak_gltfast
 
+# Local F1/F2 safety snapshots — git branch pre-f34-backup is the canonical backup
+/backups/
+
+# Runtime debug traces written to project root (CodexNurseGhost track, anim-swap, nav diag)
+/Codex*.txt
+
 # Misc docs not needed in repo
 CONTEXT.md
 Assets/GDD.md

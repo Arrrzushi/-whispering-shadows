@@ -18,8 +18,8 @@ public class CodexFloorCuller : MonoBehaviour
 	[Tooltip("Renderers taller than this stay always-visible (shared walls, exterior shell, stairwells). Apartment walls are typically ~3m so use 5m+ to avoid making every wall always-visible.")]
 	[SerializeField] private float spanAlwaysVisibleMeters = 5f;
 
-	[Tooltip("Extra metres added to each floor's Y range when classifying a renderer's centre.")]
-	[SerializeField] private float boundaryTolerance = 1.0f;
+	[Tooltip("Extra metres added to each floor's Y range when classifying a renderer's centre. MUST be small — at 1.0 the F2/F3 split lands at -3.0, exactly where the F3 floor sits, so the F3 floor got misclassified as F2 and culled (you could see straight down). 0.25 keeps each floor slab in its own band.")]
+	[SerializeField] private float boundaryTolerance = 0.25f;
 
 	[Tooltip("If the player Y is within this distance of a floor boundary, also keep the neighbouring floor visible (smooths elevator transit).")]
 	[SerializeField] private float boundaryBlend = 1.5f;

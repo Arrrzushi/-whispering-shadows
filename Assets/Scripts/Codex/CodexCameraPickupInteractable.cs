@@ -30,6 +30,11 @@ public class CodexCameraPickupInteractable : MonoBehaviour, IInteractable, IInte
         var model = cameraModelRoot != null ? cameraModelRoot : gameObject;
         controller.GiveCamera(model);
 
+        // Save THIS world prop as the camera-drop template so Floor 3/4 swap drops the
+        // same camera model the player picked up here on Floor 1.
+        if (CodexHeldItemSwap.Instance != null)
+            CodexHeldItemSwap.Instance.RememberPickupTemplate(CodexHeldItemSwap.Slot.Camera, gameObject);
+
         foreach (var col in GetComponentsInChildren<Collider>(true))
             col.enabled = false;
 

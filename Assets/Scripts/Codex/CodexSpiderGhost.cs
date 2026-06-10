@@ -52,6 +52,8 @@ public class CodexSpiderGhost : MonoBehaviour
 	private void Awake()
 	{
 		anim = GetComponentInChildren<Animator>();
+		// Agent drives movement — root motion would fight it (jitter/snap-back).
+		if (anim != null) anim.applyRootMotion = false;
 		agent = GetComponent<NavMeshAgent>();
 		if (agent == null) agent = gameObject.AddComponent<NavMeshAgent>();
 		agent.speed = walkSpeed;
@@ -59,7 +61,7 @@ public class CodexSpiderGhost : MonoBehaviour
 		agent.acceleration = 14f;
 		agent.radius = 0.4f;
 		agent.height = 0.8f;
-		agent.obstacleAvoidanceType = ObstacleAvoidanceType.HighQualityObstacleAvoidance;
+		agent.obstacleAvoidanceType = ObstacleAvoidanceType.NoObstacleAvoidance; // smooth, no jitter
 		agent.autoBraking = false;
 
 		var rb = GetComponent<Rigidbody>();
@@ -212,7 +214,7 @@ public class CodexSpiderGhost : MonoBehaviour
 	private void EnterPatrolling()
 	{
 		state = State.Patrolling;
-		if (agent != null) { agent.isStopped = false; agent.speed = walkSpeed; }
+		if (agent != null && agent.isOnNavMesh) { agent.isStopped = false; agent.speed = walkSpeed; }
 		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
 		if (srcEat != null) srcEat.Stop();
 	}
@@ -220,7 +222,7 @@ public class CodexSpiderGhost : MonoBehaviour
 	private void EnterChasing()
 	{
 		state = State.Chasing;
-		if (agent != null) { agent.isStopped = false; agent.speed = chaseSpeed; }
+		if (agent != null && agent.isOnNavMesh) { agent.isStopped = false; agent.speed = chaseSpeed; }
 		PlayOneShot(hissClip, 0.95f);
 	}
 
@@ -238,7 +240,7 @@ public class CodexSpiderGhost : MonoBehaviour
 	private void EnterReturning()
 	{
 		state = State.Returning;
-		if (agent != null) { agent.isStopped = false; agent.speed = walkSpeed; }
+		if (agent != null && agent.isOnNavMesh) { agent.isStopped = false; agent.speed = walkSpeed; }
 	}
 
 	private bool CanSeePlayer()

@@ -15,9 +15,11 @@ public class CodexSlowElevator : MonoBehaviour
 	[SerializeField] private int[] slowRideFloors = { 3 };
 
 	[Header("Audio (2D, played on a self-contained source)")]
-	[SerializeField] private string flickerBuzzClip = "Audio/Elevator/elevator_lights_buzz";
-	[SerializeField] private string creakClip       = "Audio/Elevator/elevator_creak";
-	[SerializeField] private string bangClip        = "Audio/Elevator/elevator_bang";
+	// Reuse existing clips in Resources/Audio/Elevator/ (no new audio required).
+	// motorloop = hum; elevetording = ding/bang; elevetorbuttonpress = click for flicker.
+	[SerializeField] private string flickerBuzzClip = "Audio/Elevator/elevetorbuttonpress";
+	[SerializeField] private string creakClip       = "Audio/Elevator/motorloop";
+	[SerializeField] private string bangClip        = "Audio/Elevator/elevetording";
 
 	private AudioSource sfx2D;
 	private bool subscribed;

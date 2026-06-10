@@ -35,11 +35,14 @@ public class CodexFloor4RoomLock : MonoBehaviour
 
 	private void OnEnable()
 	{
-		CodexFloorGateSystem.OnF3CompletedAllPatientsKilled += HandleF3Cleared;
+		// Rooms unlock when all Floor-3 evidence is collected (per design doc).
+		CodexFloorGateSystem.OnFloor3EvidenceComplete += HandleF3Cleared;
+		CodexFloorGateSystem.OnF3CompletedAllPatientsKilled += HandleF3Cleared; // harmless secondary trigger
 	}
 
 	private void OnDisable()
 	{
+		CodexFloorGateSystem.OnFloor3EvidenceComplete -= HandleF3Cleared;
 		CodexFloorGateSystem.OnF3CompletedAllPatientsKilled -= HandleF3Cleared;
 	}
 
@@ -48,10 +51,51 @@ public class CodexFloor4RoomLock : MonoBehaviour
 		ApplyPhase(Phase.Phase2Unlocked);
 	}
 
+	[Header("Safety")]
+	[Tooltip("Master switch — uncheck to disable F4 room locking entirely.")]
+	[SerializeField] private bool enableLock = true;
+
+	[Tooltip("Only lock F4 doors once the player has actually been on F4 at least once. Prevents touching anything before then.")]
+	[SerializeField] private bool waitForPlayerToReachF4 = true;
+
+	private bool hasIndexed;
+	private bool hasLockedOnce;
+	private bool playerHasReachedF4;
+	private Transform player;
+
 	private void Start()
 	{
-		IndexF4Doors();
-		ApplyPhase(currentPhase);
+		// Defer indexing until player actually reaches F4 — see Update().
+		// This prevents locking F4 doors at scene-load (which could look like nothing changed
+		// but was the cause of doors "vanishing" from player interaction tests).
+	}
+
+	private void Update()
+	{
+		if (!enableLock) return;
+
+		if (player == null)
+		{
+			var p = GameObject.FindGameObjectWithTag("Player");
+			if (p != null) player = p.transform;
+			return;
+		}
+
+		if (!playerHasReachedF4 && player.position.y >= floor4MinY)
+			playerHasReachedF4 = true;
+
+		if (waitForPlayerToReachF4 && !playerHasReachedF4) return;
+
+		if (!hasIndexed)
+		{
+			IndexF4Doors();
+			hasIndexed = true;
+		}
+		if (!hasLockedOnce && currentPhase == Phase.Phase1Locked)
+		{
+			ApplyPhase(Phase.Phase1Locked);
+			hasLockedOnce = true;
+		}
 	}
 
 	[ContextMenu("Apply Phase 1 (locked)")]

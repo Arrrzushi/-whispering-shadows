@@ -28,25 +28,73 @@ public class CodexFloor4DarkDirector : MonoBehaviour
 		Instance = this;
 	}
 
+	[Header("Safety")]
+	[Tooltip("Master switch — uncheck to disable this director entirely (lights stay as-is).")]
+	[SerializeField] private bool enableDirector = true;
+
+	[Tooltip("Only apply Dark phase when the player is actually on Floor 4. Until then lights stay untouched.")]
+	[SerializeField] private bool onlyWhilePlayerOnF4 = true;
+
+	private bool darkApplied;
+	private bool f3Cleared;
+	private Transform player;
+
 	private void OnEnable()
 	{
-		CodexFloorGateSystem.OnF3CompletedAllPatientsKilled += HandleF3Cleared;
+		// Pitch-black stays until ALL Floor-3 EVIDENCE is collected (per design doc), not just patients killed.
+		CodexFloorGateSystem.OnFloor3EvidenceComplete += HandleF3Cleared;
+		CodexFloorGateSystem.OnF3CompletedAllPatientsKilled += HandleF3Cleared; // harmless secondary trigger
 	}
 
 	private void OnDisable()
 	{
+		CodexFloorGateSystem.OnFloor3EvidenceComplete -= HandleF3Cleared;
 		CodexFloorGateSystem.OnF3CompletedAllPatientsKilled -= HandleF3Cleared;
 	}
 
 	private void HandleF3Cleared()
 	{
+		f3Cleared = true;
 		ApplyPhase(Phase.Flicker);
 	}
 
 	private void Start()
 	{
 		IndexF4Lights();
-		ApplyPhase(currentPhase);
+		// IMPORTANT: do NOT apply Dark on scene load — that would kill F4 lights
+		// visible from F3 holes in the geometry and make the scene look broken.
+		// Wait until the player is actually on F4 (handled in Update).
+	}
+
+	private void Update()
+	{
+		if (!enableDirector) return;
+		if (f3Cleared) return;
+
+		if (player == null)
+		{
+			var p = GameObject.FindGameObjectWithTag("Player");
+			if (p != null) player = p.transform;
+			return;
+		}
+
+		bool playerOnF4 = player.position.y >= floor4MinY;
+		if (onlyWhilePlayerOnF4 && !playerOnF4)
+		{
+			if (darkApplied)
+			{
+				// Player left F4 — restore lights
+				ApplyPhase(Phase.Flicker);
+				darkApplied = false;
+			}
+			return;
+		}
+
+		if (!darkApplied)
+		{
+			ApplyPhase(Phase.Dark);
+			darkApplied = true;
+		}
 	}
 
 	[ContextMenu("Set Phase Dark")]
