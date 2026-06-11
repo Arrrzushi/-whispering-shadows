@@ -17,6 +17,28 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 	[Tooltip("Optional custom prompt. Leave blank for default per-kind prompt.")]
 	[SerializeField] private string customPrompt = "";
 
+	[Tooltip("Seconds after spawn during which this prop ignores Interact() — prevents a freshly dropped prop from being instantly picked back up when the camera is still pointed at the drop spot.")]
+	[SerializeField] private float interactGraceAfterSpawn = 0.5f;
+
+	private float spawnedAt;
+
+	private void Awake()
+	{
+		spawnedAt = Time.time;
+	}
+
+	private void OnEnable()
+	{
+		// Treat re-activation as a fresh spawn so the grace window applies after a drop.
+		spawnedAt = Time.time;
+	}
+
+	/// <summary>Reset the grace window — called by CodexHeldItemSwap when reviving a dropped prop.</summary>
+	public void ResetSpawnedAt()
+	{
+		spawnedAt = Time.time;
+	}
+
 	public string PromptText
 	{
 		get
@@ -35,15 +57,19 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 
 	public void Interact(GameObject interactor)
 	{
+		// Grace period — ignore E during the brief window after spawn so a "drop in front of
+		// camera + immediate Interact ray hit" can't ping-pong into an infinite swap loop.
+		if (Time.time - spawnedAt < interactGraceAfterSpawn) return;
+
 		var swap = CodexHeldItemSwap.Instance;
 		switch (kind)
 		{
 			case PickupKind.Torch:
-				// Save THIS world prop as the template — so when the player drops the torch later
-				// it spawns the same model (not a primitive cube).
+				// Hand off the SAME world GameObject to the swap system — it stays in the scene
+				// (deactivated) and gets re-activated at the drop position later. NO cloning.
 				if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Torch, gameObject);
 				if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Torch);
-				Destroy(gameObject);
+				gameObject.SetActive(false);
 				break;
 
 			case PickupKind.Gun:
@@ -52,16 +78,21 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 				var gun = (interactor != null ? interactor.GetComponent<CodexGunController>() : null)
 				       ?? Object.FindObjectOfType<CodexGunController>();
 				if (gun != null) gun.OnGunPickedUp();
-				Destroy(gameObject);
+				gameObject.SetActive(false);
 				break;
 
 			case PickupKind.Camera:
 				if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Camera, gameObject);
 				if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Camera);
-				Destroy(gameObject);
+				var camCtrl = (interactor != null ? interactor.GetComponentInChildren<CodexPhotoCameraController>(true) : null)
+				           ?? Object.FindObjectOfType<CodexPhotoCameraController>();
+				if (camCtrl != null && !camCtrl.HasCamera)
+					camCtrl.GiveCamera();
+				gameObject.SetActive(false);
 				break;
 
 			case PickupKind.Meat:
+				// Meat is consumed (a count) — it really does go away.
 				var meatHolder = (interactor != null ? interactor.GetComponent<CodexMeatHolder>() : null)
 				              ?? Object.FindObjectOfType<CodexMeatHolder>();
 				if (meatHolder == null && interactor != null)

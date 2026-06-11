@@ -122,7 +122,10 @@ public class CodexTorchController : MonoBehaviour
 		torchLight.range = lightRange;
 		torchLight.intensity = lightIntensity;
 		torchLight.color = lightColor;
-		torchLight.shadows = LightShadows.Soft;
+		// NO shadows. The scene's URP shadow atlas is already saturated by the building point
+		// lights (URP logs "too many shadowed additional punctual lights" every frame). Adding
+		// a shadow-casting spot here corrupts the atlas and renders as flashing artifacts.
+		torchLight.shadows = LightShadows.None;
 	}
 
 	private void DestroyLight()

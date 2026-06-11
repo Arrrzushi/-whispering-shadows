@@ -176,6 +176,117 @@ public static class CodexF34Diag
 		Debug.Log(sb.ToString());
 	}
 
+	[MenuItem("Tools/Codex/F34/Diag: WHAT IS BLOCKING THE CAMERA")]
+	public static void WhatIsBlockingTheCamera()
+	{
+		var sb = new StringBuilder();
+		sb.AppendLine($"=== WHAT IS BLOCKING THE CAMERA (isPlaying={Application.isPlaying}) ===");
+
+		var cam = Camera.main;
+		if (cam == null)
+		{
+			sb.AppendLine("!! No Camera.main in scene.");
+			Debug.Log(sb.ToString());
+			return;
+		}
+		sb.AppendLine($"Camera.main = '{cam.name}'  worldPos={cam.transform.position}  forward={cam.transform.forward}");
+
+		// A) Raycast forward — every collider in front of the camera within 5m
+		sb.AppendLine("\n[A] Forward raycast (5m, every collider):");
+		var hits = Physics.RaycastAll(cam.transform.position, cam.transform.forward, 5f, ~0, QueryTriggerInteraction.Collide);
+		System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+		if (hits.Length == 0) sb.AppendLine("   (nothing within 5m)");
+		else
+		{
+			for (int i = 0; i < hits.Length; i++)
+				sb.AppendLine($"   [{i + 1}] @ {hits[i].distance:F2}m  '{hits[i].collider.gameObject.name}'  path={GetFullPath(hits[i].collider.transform)}");
+		}
+
+		// B) Every recursive child of Main Camera
+		sb.AppendLine("\n[B] Recursive children of Main Camera:");
+		int childCount = 0;
+		WalkChildren(cam.transform, sb, "   ", ref childCount);
+		if (childCount == 0) sb.AppendLine("   (no children)");
+
+		// C) Every active ScreenSpaceOverlay Canvas + its full-screen Image children
+		sb.AppendLine("\n[C] ScreenSpaceOverlay canvases (visible only in Game view):");
+		var canvases = Object.FindObjectsByType<Canvas>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+		int overlayCount = 0;
+		foreach (var c in canvases)
+		{
+			if (c == null) continue;
+			if (c.renderMode != RenderMode.ScreenSpaceOverlay) continue;
+			overlayCount++;
+			sb.AppendLine($"   Canvas '{c.name}' sortOrder={c.sortingOrder}  path={GetFullPath(c.transform)}");
+			foreach (var img in c.GetComponentsInChildren<UnityEngine.UI.Image>(true))
+			{
+				if (img == null) continue;
+				var rt = img.rectTransform;
+				var rect = rt.rect;
+				sb.AppendLine($"     Image '{img.name}'  rect=({rect.width:F0}x{rect.height:F0})  alpha={img.color.a:F2}  sprite={(img.sprite != null ? img.sprite.name : "<null>")}  active={img.gameObject.activeInHierarchy}");
+			}
+		}
+		if (overlayCount == 0) sb.AppendLine("   (none active)");
+
+		// D) Specific known prop / overlay / template names
+		sb.AppendLine("\n[D] Named props / overlays / templates in scene:");
+		string[] suspects = {
+			"DroppedCamera", "DroppedTorch", "DroppedGun",
+			"_PropTemplate_Torch", "_PropTemplate_Gun", "_PropTemplate_Camera",
+			"CodexTorchLight", "CodexTorchHUD", "CodexGunHUD", "CodexMeatHUD",
+			"CodexVisionDarkOverlay", "CodexNoteOverlay"
+		};
+		bool foundAny = false;
+		foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (t == null) continue;
+			string n = t.name;
+			foreach (var s in suspects)
+			{
+				if (n.Equals(s, System.StringComparison.OrdinalIgnoreCase) || n.StartsWith(s, System.StringComparison.OrdinalIgnoreCase))
+				{
+					foundAny = true;
+					var p = t.position;
+					var ls = t.lossyScale;
+					sb.AppendLine($"   '{n}'  active={t.gameObject.activeInHierarchy}  worldPos=({p.x:F2},{p.y:F2},{p.z:F2})  worldScale=({ls.x:F2},{ls.y:F2},{ls.z:F2})  parent={(t.parent != null ? GetFullPath(t.parent) : "<root>")}");
+					break;
+				}
+			}
+		}
+		if (!foundAny) sb.AppendLine("   (no suspect objects present)");
+
+		// E) Every active Renderer with bounds.center within 1m of the camera
+		sb.AppendLine("\n[E] Renderers with bounds.center within 1.0m of camera:");
+		int closeCount = 0;
+		foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+		{
+			if (r == null || !r.enabled) continue;
+			float d = Vector3.Distance(r.bounds.center, cam.transform.position);
+			if (d > 1.0f) continue;
+			closeCount++;
+			sb.AppendLine($"   @ {d:F2}m  '{r.gameObject.name}'  bounds.size=({r.bounds.size.x:F2},{r.bounds.size.y:F2},{r.bounds.size.z:F2})  path={GetFullPath(r.transform)}");
+		}
+		if (closeCount == 0) sb.AppendLine("   (no renderers within 1m of camera)");
+
+		Debug.Log(sb.ToString());
+	}
+
+	private static void WalkChildren(Transform t, StringBuilder sb, string indent, ref int count)
+	{
+		for (int i = 0; i < t.childCount; i++)
+		{
+			var ch = t.GetChild(i);
+			count++;
+			bool hasRenderer = ch.GetComponent<Renderer>() != null;
+			bool hasMesh = ch.GetComponent<MeshFilter>() != null;
+			bool hasCanvas = ch.GetComponent<Canvas>() != null;
+			bool hasLight = ch.GetComponent<Light>() != null;
+			var lp = ch.localPosition;
+			sb.AppendLine($"{indent}'{ch.name}'  active={ch.gameObject.activeInHierarchy}  localPos=({lp.x:F2},{lp.y:F2},{lp.z:F2})  hasRenderer={hasRenderer} hasMesh={hasMesh} hasCanvas={hasCanvas} hasLight={hasLight}");
+			WalkChildren(ch, sb, indent + "   ", ref count);
+		}
+	}
+
 	[MenuItem("Tools/Codex/F34/Diag: Find Rogue Lights (F3/F4)")]
 	public static void FindRogueLights()
 	{
@@ -334,6 +445,21 @@ public static class CodexF34Diag
 		return s;
 	}
 
+	private static bool IsInsidePickupHierarchy(Transform t)
+	{
+		Transform cur = t;
+		while (cur != null)
+		{
+			string n = cur.name;
+			if (n.IndexOf("TorchPickup", System.StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("GunPickup", System.StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("MeatPickup", System.StringComparison.OrdinalIgnoreCase) >= 0)
+				return true;
+			cur = cur.parent;
+		}
+		return false;
+	}
+
 	[MenuItem("Tools/Codex/F34/Sync Real Pickups To Test Versions")]
 	public static void SyncRealPickupsToTest()
 	{
@@ -428,6 +554,210 @@ public static class CodexF34Diag
 			sb.AppendLine($"   localEuler = ({lr.x:F1}, {lr.y:F1}, {lr.z:F1})");
 		}
 		Debug.Log(sb.ToString());
+	}
+
+	[MenuItem("Tools/Codex/F34/Fix: Disable Light + Camera Import On Torch/Gun/Meat FBX")]
+	public static void DisableLightImportOnPickupModels()
+	{
+		string[] paths = {
+			"Assets/Resources/Models/Torch.fbx",
+			"Assets/Resources/Models/GunAndAmmo.glb",
+			"Assets/Resources/Models/Meat.glb",
+		};
+		int touched = 0;
+		foreach (var p in paths)
+		{
+			var imp = AssetImporter.GetAtPath(p) as ModelImporter;
+			if (imp == null)
+			{
+				Debug.LogWarning($"[F34Diag] Not a ModelImporter (or missing): {p}");
+				continue;
+			}
+			bool changed = false;
+			if (imp.importLights)   { imp.importLights = false;   changed = true; }
+			if (imp.importCameras)  { imp.importCameras = false;  changed = true; }
+			if (changed)
+			{
+				imp.SaveAndReimport();
+				touched++;
+				Debug.Log($"[F34Diag] Disabled light/camera import on {p}");
+			}
+			else
+			{
+				Debug.Log($"[F34Diag] Already clean: {p}");
+			}
+		}
+
+		// Re-strip any lights + cameras inside the F34 prefabs themselves (they were built from the
+		// FBX before we changed the import settings, so the cached components are still in the prefab assets).
+		string[] prefabs = {
+			"Assets/Prefabs/F34/TorchPickup.prefab",
+			"Assets/Prefabs/F34/GunPickup.prefab",
+			"Assets/Prefabs/F34/MeatPickup.prefab",
+		};
+		foreach (var prefPath in prefabs)
+		{
+			var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefPath);
+			if (prefab == null) continue;
+			var contents = PrefabUtility.LoadPrefabContents(prefPath);
+			int killedLights = 0;
+			int killedCams = 0;
+			foreach (var lt in contents.GetComponentsInChildren<Light>(true))
+			{
+				Object.DestroyImmediate(lt, true);
+				killedLights++;
+			}
+			foreach (var c in contents.GetComponentsInChildren<Camera>(true))
+			{
+				// Also kill the URP additional-camera data first if present (component order matters)
+				var addCamData = c.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+				if (addCamData != null) Object.DestroyImmediate(addCamData, true);
+				Object.DestroyImmediate(c, true);
+				killedCams++;
+			}
+			if (killedLights > 0 || killedCams > 0)
+			{
+				PrefabUtility.SaveAsPrefabAsset(contents, prefPath);
+				Debug.Log($"[F34Diag] Stripped {killedLights} Light(s) + {killedCams} Camera(s) from prefab {prefPath}");
+			}
+			PrefabUtility.UnloadPrefabContents(contents);
+		}
+
+		// Also nuke Light + Camera components still living in F34 scene instances right now
+		foreach (var lt in Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (lt == null) continue;
+			if (IsInsidePickupHierarchy(lt.transform))
+			{
+				Debug.Log($"[F34Diag] Stripped Light from scene instance: {GetFullPath(lt.transform)}");
+				Object.DestroyImmediate(lt);
+			}
+		}
+		foreach (var c in Object.FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (c == null) continue;
+			if (IsInsidePickupHierarchy(c.transform))
+			{
+				Debug.Log($"[F34Diag] Stripped Camera from scene instance: {GetFullPath(c.transform)}");
+				var addCamData = c.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+				if (addCamData != null) Object.DestroyImmediate(addCamData);
+				Object.DestroyImmediate(c);
+			}
+		}
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Done. Touched {touched} FBX/GLB import settings. Future Step 3 prefab rebuilds will be light-free.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Test: Restore Real Torch (remove cube, place real Torch.fbx)")]
+	public static void RestoreRealTorchInSpawnRoom()
+	{
+		Vector3 anchor = new Vector3(-12.10f, -3.05f, 6.33f);
+
+		// 1) Nuke any TEST/CUBE/F3 torches at the spawn anchor
+		string[] doomed = { "F34_Entities/TorchPickup_TEST_F3", "F34_Entities/TorchPickup_CUBETEST" };
+		foreach (var name in doomed)
+		{
+			var doomedGo = GameObject.Find(name);
+			if (doomedGo != null)
+			{
+				anchor = doomedGo.transform.position; // use last-known position
+				Object.DestroyImmediate(doomedGo);
+				Debug.Log($"[F34Diag] Removed {name} (was at {anchor})");
+			}
+		}
+
+		// 2) Place real torch from the F34 prefab
+		var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/F34/TorchPickup.prefab");
+		if (prefab == null)
+		{
+			Debug.LogError("[F34Diag] TorchPickup.prefab not found — can't restore.");
+			return;
+		}
+		var torch = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+		torch.name = "TorchPickup_TEST_F3";
+		torch.transform.position = anchor;
+		// Match the user-tuned transform from earlier in the session
+		torch.transform.localScale = new Vector3(0.118f, 0.118f, 0.118f);
+		torch.transform.localRotation = Quaternion.Euler(27.7f, 0f, 0f);
+
+		// Strip any Lights that the FBX might re-introduce
+		foreach (var lt in torch.GetComponentsInChildren<Light>(true))
+			Object.DestroyImmediate(lt);
+
+		var root = GameObject.Find("F34_Entities");
+		if (root == null) root = new GameObject("F34_Entities");
+		torch.transform.SetParent(root.transform, true);
+
+		Selection.activeGameObject = torch;
+		EditorGUIUtility.PingObject(torch);
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Restored real TorchPickup_TEST_F3 at {anchor} (scale 0.118, rot (27.7,0,0)). Scene SAVED.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Test: Replace Test Torch With CUBE (isolation test)")]
+	public static void ReplaceTestTorchWithCube()
+	{
+		// 1) Find + remove existing test torch
+		var existing = GameObject.Find("F34_Entities/TorchPickup_TEST_F3");
+		Vector3 anchor;
+		if (existing != null)
+		{
+			anchor = existing.transform.position;
+			Object.DestroyImmediate(existing);
+			Debug.Log($"[F34Diag] Removed TorchPickup_TEST_F3 (was at {anchor})");
+		}
+		else
+		{
+			// Fall back to the documented test position
+			anchor = new Vector3(-12.10f, -3.05f, 6.33f);
+			Debug.LogWarning($"[F34Diag] TorchPickup_TEST_F3 not found — placing cube at default {anchor}");
+		}
+
+		// 2) Create a plain cube primitive — NO lights, NO children, NO weird scale, NO Sketchfab GLB junk.
+		var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+		cube.name = "TorchPickup_CUBETEST";
+		cube.transform.localScale = new Vector3(0.3f, 0.3f, 0.3f);
+		cube.transform.position = anchor;
+
+		// Paint it bright yellow so it's obvious in-game
+		var rend = cube.GetComponent<Renderer>();
+		if (rend != null)
+		{
+			var mat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+			mat.color = new Color(1f, 0.85f, 0.2f);
+			rend.sharedMaterial = mat;
+		}
+
+		// 3) Wire the SAME pickup script as a real torch
+		var pickup = cube.AddComponent<CodexPropPickup>();
+		pickup.kind = CodexPropPickup.PickupKind.Torch;
+
+		// 4) Parent under F34_Entities for tidiness
+		var root = GameObject.Find("F34_Entities");
+		if (root == null) root = new GameObject("F34_Entities");
+		cube.transform.SetParent(root.transform, true);
+
+		Selection.activeGameObject = cube;
+		EditorGUIUtility.PingObject(cube);
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Placed plain CUBE (0.3m, yellow, CodexPropPickup kind=Torch) at {anchor}. " +
+			$"If picking THIS up still blocks your vision -> bug is in CodexHeldItemSwap/CodexPropPickup logic. " +
+			$"If picking THIS works fine -> bug is in the torch FBX (rogue lights/children/scale).");
 	}
 
 	[MenuItem("Tools/Codex/F34/Test: Place Torch Near Player Spawn")]
