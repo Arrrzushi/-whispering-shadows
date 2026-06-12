@@ -32,8 +32,8 @@ public class CodexFloor4DarkDirector : MonoBehaviour
 	[Tooltip("Master switch — uncheck to disable this director entirely (lights stay as-is).")]
 	[SerializeField] private bool enableDirector = true;
 
-	[Tooltip("Only apply Dark phase when the player is actually on Floor 4. Until then lights stay untouched.")]
-	[SerializeField] private bool onlyWhilePlayerOnF4 = true;
+	[Tooltip("DESIGN INTENT: F4 must be pitch black BEFORE the player ever arrives — that's the whole point (player needs the torch). Set FALSE to apply Dark at scene-load. Set TRUE only if F4 lights bleed visibly through floor gaps in the editor.")]
+	[SerializeField] private bool onlyWhilePlayerOnF4 = false;
 
 	private bool darkApplied;
 	private bool f3Cleared;
@@ -61,9 +61,12 @@ public class CodexFloor4DarkDirector : MonoBehaviour
 	private void Start()
 	{
 		IndexF4Lights();
-		// IMPORTANT: do NOT apply Dark on scene load — that would kill F4 lights
-		// visible from F3 holes in the geometry and make the scene look broken.
-		// Wait until the player is actually on F4 (handled in Update).
+		// F4 is pitch black by design. Apply Dark on scene load so the player arrives to a dead floor.
+		if (enableDirector && !onlyWhilePlayerOnF4)
+		{
+			ApplyPhase(Phase.Dark);
+			darkApplied = true;
+		}
 	}
 
 	private void Update()

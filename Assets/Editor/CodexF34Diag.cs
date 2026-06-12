@@ -556,6 +556,78 @@ public static class CodexF34Diag
 		Debug.Log(sb.ToString());
 	}
 
+	[MenuItem("Tools/Codex/F34/Finalize: Remove F3 Test Pickups + Place Gun Near F4 Lift")]
+	public static void FinalizeScenePickups()
+	{
+		// 1) Remove F3 test placements (torch, cube, gun)
+		string[] doomed = {
+			"F34_Entities/TorchPickup_TEST_F3",
+			"F34_Entities/TorchPickup_CUBETEST",
+			"F34_Entities/GunPickup_F3",
+		};
+		int removed = 0;
+		foreach (var n in doomed)
+		{
+			var go = GameObject.Find(n);
+			if (go != null)
+			{
+				Object.DestroyImmediate(go);
+				Debug.Log($"[F34Diag] Removed {n}");
+				removed++;
+			}
+		}
+
+		// 2) Reposition / create F4 gun near lift_model (4)
+		var lift4 = GameObject.Find("lift_model (4)");
+		Vector3 gunPos;
+		if (lift4 != null)
+		{
+			// Place gun ~3m in front of the lift door, at F4 ground level
+			Vector3 liftPos = lift4.transform.position;
+			gunPos = new Vector3(liftPos.x + 3f, liftPos.y + 0.02f, liftPos.z);
+			Debug.Log($"[F34Diag] lift_model (4) at {liftPos}, placing gun at {gunPos}");
+		}
+		else
+		{
+			gunPos = new Vector3(0f, 0.06f, 3f);
+			Debug.LogWarning($"[F34Diag] lift_model (4) not found — using fallback {gunPos}");
+		}
+
+		var realGun = GameObject.Find("F34_Entities/GunPickup_F4");
+		if (realGun == null)
+		{
+			var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/F34/GunPickup.prefab");
+			if (prefab != null)
+			{
+				realGun = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+				realGun.name = "GunPickup_F4";
+				var root = GameObject.Find("F34_Entities");
+				if (root == null) root = new GameObject("F34_Entities");
+				realGun.transform.SetParent(root.transform, true);
+				Debug.Log("[F34Diag] Created GunPickup_F4");
+			}
+		}
+		if (realGun != null)
+		{
+			realGun.transform.position = gunPos;
+			realGun.transform.localScale = Vector3.one;
+			realGun.transform.localRotation = Quaternion.Euler(2.25f, 270f, 90f);
+			foreach (var lt in realGun.GetComponentsInChildren<Light>(true))
+				Object.DestroyImmediate(lt);
+		}
+
+		// 3) Verify F2 torch is present
+		var f2Torch = GameObject.Find("F34_Entities/TorchPickup_F2");
+		Debug.Log($"[F34Diag] TorchPickup_F2 exists: {f2Torch != null}");
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Finalize done. Removed {removed} test pickups. F4 gun placed near lift. Scene SAVED.");
+	}
+
 	[MenuItem("Tools/Codex/F34/Fix: Disable Light + Camera Import On Torch/Gun/Meat FBX")]
 	public static void DisableLightImportOnPickupModels()
 	{
