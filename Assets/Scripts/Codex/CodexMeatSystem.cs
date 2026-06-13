@@ -81,12 +81,25 @@ public class CodexMeatHolder : MonoBehaviour
 [DisallowMultipleComponent]
 public class CodexMeatThrowable : MonoBehaviour
 {
+	[Header("Controls")]
+	[Tooltip("HOLD to aim (a trajectory arc appears), RELEASE to throw the meat along the arc.")]
 	[SerializeField] private KeyCode throwKey = KeyCode.G;
-	[SerializeField] private float throwForwardForce = 8f;
-	[SerializeField] private float throwUpForce = 2.5f;
+
+	[Header("Throw power")]
+	[SerializeField] private float throwForwardForce = 9f;
+	[SerializeField] private float throwUpForce = 3f;
 	[SerializeField] private GameObject meatBaitPrefab;
 
+	[Header("Aim arc")]
+	[SerializeField] private int arcPoints = 34;
+	[SerializeField] private float arcTimeStep = 0.06f;
+	[SerializeField] private Color arcColor = new Color(0.95f, 0.35f, 0.3f, 0.95f);
+	[SerializeField] private float arcWidth = 0.05f;
+
 	private CodexMeatHolder holder;
+	private bool aiming;
+	private LineRenderer arc;
+	private Transform landMarker;
 
 	private void Awake()
 	{
@@ -96,17 +109,93 @@ public class CodexMeatThrowable : MonoBehaviour
 
 	private void Update()
 	{
-		if (Input.GetKeyDown(throwKey) && holder.MeatCount > 0)
-			Throw();
+		bool have = holder.MeatCount > 0;
+
+		// Begin aiming on key-down (only if we have meat).
+		if (have && Input.GetKeyDown(throwKey))
+		{
+			aiming = true;
+			EnsureArc();
+		}
+
+		if (!aiming) return;
+
+		// Cancel cleanly if meat ran out.
+		if (!have) { EndAim(false); return; }
+
+		DrawArc();
+
+		// Release to throw.
+		if (Input.GetKeyUp(throwKey))
+			EndAim(true);
+	}
+
+	private void GetLaunch(out Vector3 origin, out Vector3 velocity)
+	{
+		var cam = Camera.main;
+		if (cam != null)
+		{
+			origin = cam.transform.position + cam.transform.forward * 0.6f;
+			velocity = cam.transform.forward * throwForwardForce + Vector3.up * throwUpForce;
+		}
+		else
+		{
+			origin = transform.position + transform.forward;
+			velocity = transform.forward * throwForwardForce + Vector3.up * throwUpForce;
+		}
+	}
+
+	private void DrawArc()
+	{
+		if (arc == null) return;
+		GetLaunch(out Vector3 origin, out Vector3 v);
+
+		Vector3 g = Physics.gravity;
+		Vector3 prev = origin;
+		int used = 1;
+		arc.positionCount = arcPoints;
+		arc.SetPosition(0, origin);
+		Vector3 landAt = origin;
+
+		for (int i = 1; i < arcPoints; i++)
+		{
+			float t = i * arcTimeStep;
+			Vector3 p = origin + v * t + 0.5f * g * t * t;
+			// Stop the arc where it would hit geometry (ignore player + triggers).
+			if (Physics.Linecast(prev, p, out var hit, ~0, QueryTriggerInteraction.Ignore)
+				&& !hit.collider.transform.IsChildOf(transform))
+			{
+				arc.SetPosition(i, hit.point);
+				used = i + 1;
+				landAt = hit.point;
+				break;
+			}
+			arc.SetPosition(i, p);
+			prev = p;
+			used = i + 1;
+			landAt = p;
+		}
+		arc.positionCount = used;
+
+		if (landMarker != null)
+		{
+			landMarker.gameObject.SetActive(true);
+			landMarker.position = landAt;
+		}
+	}
+
+	private void EndAim(bool doThrow)
+	{
+		aiming = false;
+		if (arc != null) arc.positionCount = 0;
+		if (landMarker != null) landMarker.gameObject.SetActive(false);
+		if (doThrow) Throw();
 	}
 
 	private void Throw()
 	{
 		if (!holder.TryConsume(1)) return;
-
-		var cam = Camera.main;
-		Vector3 origin = cam != null ? cam.transform.position + cam.transform.forward * 0.6f : transform.position + transform.forward;
-		Vector3 forward = cam != null ? cam.transform.forward : transform.forward;
+		GetLaunch(out Vector3 origin, out Vector3 velocity);
 
 		GameObject bait;
 		if (meatBaitPrefab != null)
@@ -126,9 +215,39 @@ public class CodexMeatThrowable : MonoBehaviour
 		var rb = bait.GetComponent<Rigidbody>();
 		if (rb == null) rb = bait.AddComponent<Rigidbody>();
 		rb.mass = 0.4f;
-		rb.linearVelocity = forward * throwForwardForce + Vector3.up * throwUpForce;
+		rb.linearVelocity = velocity;
 
 		if (bait.GetComponent<CodexMeatBait>() == null) bait.AddComponent<CodexMeatBait>();
+	}
+
+	private void EnsureArc()
+	{
+		if (arc == null)
+		{
+			var go = new GameObject("CodexMeatAimArc");
+			go.transform.SetParent(transform, false);
+			arc = go.AddComponent<LineRenderer>();
+			arc.widthMultiplier = arcWidth;
+			arc.numCornerVertices = 2;
+			arc.numCapVertices = 2;
+			arc.material = new Material(Shader.Find("Sprites/Default"));
+			arc.startColor = arc.endColor = arcColor;
+			arc.textureMode = LineTextureMode.Stretch;
+			arc.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+			arc.receiveShadows = false;
+			arc.positionCount = 0;
+		}
+		if (landMarker == null)
+		{
+			var m = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+			m.name = "CodexMeatLandMarker";
+			Destroy(m.GetComponent<Collider>());
+			m.transform.localScale = Vector3.one * 0.18f;
+			var mr = m.GetComponent<Renderer>();
+			if (mr != null) { mr.material = new Material(Shader.Find("Sprites/Default")); mr.material.color = arcColor; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; }
+			landMarker = m.transform;
+			landMarker.gameObject.SetActive(false);
+		}
 	}
 }
 

@@ -34,7 +34,7 @@ public class CodexFloorDirector : MonoBehaviour
 			SpawnKeys();
 
 		if (spawnCrossbow)
-			SpawnCrossbowFloor3();
+			SpawnCrossbowFloor4();
 	}
 
 	private void ApplyLighting()
@@ -147,7 +147,11 @@ public class CodexFloorDirector : MonoBehaviour
 		}
 	}
 
-	private void SpawnCrossbowFloor3()
+	// Floor 4 weapon = crossbow. (Gun is the Floor 3 weapon.) Placed on the F4 FLOOR near the lift.
+	// The old version cast DropToGround from anchor+2m, which on F4 landed the bolt on a CEILING.
+	private const float Floor4Y = 0.06f;
+
+	private void SpawnCrossbowFloor4()
 	{
 		const string name = "Codex_Crossbow";
 		if (GameObject.Find(name) != null) return;
@@ -168,13 +172,22 @@ public class CodexFloorDirector : MonoBehaviour
 
 		go.layer = 0;
 
-		Vector3 pos = GetSpawnAnchor(3);
-		pos += new Vector3(1.5f, 2.0f, 0.4f);
-		pos = DropToGround(pos, fallbackY: pos.y - 1.4f);
+		// Sketchfab GLBs routinely bake hidden Lights/Cameras — strip them so the crossbow doesn't
+		// light the room or hijack the view.
+		foreach (var l in go.GetComponentsInChildren<Light>(true)) Object.Destroy(l);
+		foreach (var c in go.GetComponentsInChildren<Camera>(true)) Object.Destroy(c);
+
+		// Anchor at the F4 lift, offset in front, then drop to the F4 FLOOR specifically
+		// (cast starts just above the F4 floor band so it can't catch a ceiling above).
+		Vector3 anchor = GetSpawnAnchor(4);
+		Vector3 pos = new Vector3(anchor.x + 2.5f, Floor4Y + 2f, anchor.z + 0.4f);
+		if (Physics.Raycast(pos, Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore))
+			pos = hit.point + Vector3.up * 0.1f;
+		else
+			pos.y = Floor4Y + 0.1f;
 		go.transform.position = pos;
 		go.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
 
-		// Ensure a usable collider for interaction.
 		var existing = go.GetComponentInChildren<Collider>(true);
 		if (existing == null)
 		{

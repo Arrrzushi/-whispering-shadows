@@ -63,6 +63,15 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	[SerializeField] private float f4FloorY = 0.06f;
 	[SerializeField] private LayerMask wallMask = ~0;
 
+	[Header("Containment (anti-escape)")]
+	[Tooltip("If the ghost ever gets further than this (XZ) from the player, it has escaped the building — it is snapped back onto an interior wall near the player.")]
+	[SerializeField] private float maxLeashFromPlayer = 24f;
+	[Tooltip("Highest the ghost may climb above the floor (keeps it under the roof so it can't wrap over a wall-top to the exterior). Ceiling is auto-detected; this is the fallback/cap.")]
+	[SerializeField] private float maxClimbHeight = 3.4f;
+
+	private float boundMinY, boundMaxY;
+	private bool boundsInit;
+
 	[Header("Animator")]
 	[SerializeField] private string speedParam = "Speed";
 	[SerializeField] private string eatBool = "Eating";
@@ -187,6 +196,8 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			case State.Eating:     TickEating(dt); break;
 			case State.Returning:  TickReturning(dt); break;
 		}
+
+		EnforceBounds(); // anti-escape safety net — runs after all movement
 
 		// Animator speed + skitter volume from ACTUAL per-frame displacement (no agent.velocity).
 		float disp = (transform.position - lastPos).magnitude;
@@ -515,6 +526,75 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			if (sq < bestSq) { bestSq = sq; best = b; }
 		}
 		return best;
+	}
+
+	/// <summary>
+	/// Called by a crossbow arrow hit. The spider can't be KILLED by weapons (meat is the real
+	/// tool), but a bolt makes it recoil: it breaks off its current action, backs toward the
+	/// nearest wall, and won't lunge for a moment. Buys the player a beat.
+	/// </summary>
+	public void Flinch()
+	{
+		if (handledKill) return;
+		cooldownTimer = Mathf.Max(cooldownTimer, 2.5f);
+		PlayOneShot(hissClip, 0.8f);
+		if (state == State.Descending || state == State.Crawling)
+			EnterReturning();
+	}
+
+	// ───────────────────────── CONTAINMENT ─────────────────────────
+
+	private void InitBounds()
+	{
+		boundMinY = f4FloorY - 0.5f;
+		float ceil = spawnPos.y + maxClimbHeight;
+		// Auto-detect the real ceiling above spawn so the ghost can crawl the ceiling but not above it.
+		if (CastWall(spawnPos + Vector3.up * 0.2f, Vector3.up, maxClimbHeight + 2f, out var ch))
+			ceil = ch.point.y;
+		boundMaxY = ceil + 0.2f;
+		boundsInit = true;
+	}
+
+	private void EnforceBounds()
+	{
+		if (!boundsInit) InitBounds();
+
+		Vector3 a = transform.position; a.y = 0f;
+		Vector3 b = player.position; b.y = 0f;
+		bool escaped =
+			transform.position.y > boundMaxY + 0.6f ||  // climbed over the roof
+			transform.position.y < boundMinY - 0.6f ||  // fell below the floor
+			Vector3.Distance(a, b) > maxLeashFromPlayer; // wandered out of the building
+
+		if (escaped)
+		{
+			RecoverIntoBounds();
+			return;
+		}
+
+		// Soft Y clamp so a normal crawl can never creep above the ceiling / under the floor.
+		var p = transform.position;
+		float cy = Mathf.Clamp(p.y, boundMinY, boundMaxY);
+		if (!Mathf.Approximately(cy, p.y)) { p.y = cy; transform.position = p; }
+	}
+
+	private void RecoverIntoBounds()
+	{
+		// Snap back into play: reattach onto a wall near the player (creepy reappearance), or
+		// fall back to spawn. Never leaves the spider drifting in the void.
+		transform.position = player.position + Vector3.up * 1.0f;
+		if (AcquireSurface(out var h))
+		{
+			AttachToSurface(h);
+		}
+		else
+		{
+			transform.position = spawnPos;
+			state = State.Seeking;
+			retryTimer = retryInterval;
+		}
+		cooldownTimer = Mathf.Max(cooldownTimer, 0.5f); // brief grace so it doesn't instantly lunge on respawn
+		Debug.Log("[WallCrawler] Escaped building — recovered onto a wall near the player.");
 	}
 
 	// ───────────────────────── HELPERS ─────────────────────────

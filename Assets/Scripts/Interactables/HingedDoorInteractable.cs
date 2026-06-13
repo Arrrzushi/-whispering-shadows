@@ -29,7 +29,11 @@ namespace WhisperingShadows.Interactables
 		private Quaternion _closedLocalRot;
 		private Quaternion _openLocalRot;
 
-		public string PromptText => _isOpen ? "Close Door" : "Open Door";
+		/// <summary>When locked the door stays SOLID (collider kept on) but cannot be opened; the
+		/// prompt reads "Locked". Used by CodexFloor4RoomLock to gate F4 rooms until F3 is cleared.</summary>
+		public bool Locked { get; set; }
+
+		public string PromptText => Locked ? "Locked" : (_isOpen ? "Close Door" : "Open Door");
 		public Sprite PromptIcon => _isOpen ? closeIcon : openIcon;
 		public bool IsOpen => _isOpen;
 		public bool IsMoving => _isMoving;
@@ -56,7 +60,7 @@ namespace WhisperingShadows.Interactables
 
 		public void Toggle()
 		{
-			if (_isMoving) return;
+			if (_isMoving || Locked) return;
 			_isOpen = !_isOpen;
 
 			CodexNoiseSystem.ReportNoise(transform.position, loudness: 1.0f, source: gameObject);

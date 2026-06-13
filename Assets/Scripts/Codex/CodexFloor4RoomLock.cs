@@ -157,27 +157,21 @@ public class CodexFloor4RoomLock : MonoBehaviour
 
 	private void SetDoorLocked(GameObject doorGo, bool locked)
 	{
-		// Try the project's HingedDoor API by reflection (avoid hard ref so file compiles even if renamed)
+		// Locked F4 doors must stay SOLID (collider ON) but un-openable with a "Locked" prompt.
+		// Previously this disabled the collider, which let the player walk straight THROUGH closed
+		// doors with no prompt — exactly the bug being fixed.
 		var door = doorGo.GetComponentInParent<WhisperingShadows.Interactables.HingedDoorInteractable>();
 		if (door != null)
 		{
-			var prop = door.GetType().GetProperty("IsLocked");
-			if (prop != null && prop.CanWrite)
-			{
-				prop.SetValue(door, locked);
-				return;
-			}
-
-			var field = door.GetType().GetField("isLocked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-			if (field != null)
-			{
-				field.SetValue(door, locked);
-				return;
-			}
+			door.Locked = locked;
+			// Keep the door's colliders enabled so it remains a solid barrier in BOTH states.
+			foreach (var col in door.GetComponentsInChildren<Collider>(true))
+				col.enabled = true;
+			return;
 		}
 
-		// Fallback — disable the collider so the door cannot be interacted with at all.
+		// No HingedDoorInteractable present: at least keep the door solid (never disable colliders).
 		foreach (var col in doorGo.GetComponentsInChildren<Collider>(true))
-			col.enabled = !locked;
+			col.enabled = true;
 	}
 }
