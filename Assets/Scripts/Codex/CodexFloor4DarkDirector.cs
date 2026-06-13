@@ -29,8 +29,8 @@ public class CodexFloor4DarkDirector : MonoBehaviour
 	}
 
 	[Header("Safety")]
-	[Tooltip("Master switch — uncheck to disable this director entirely (lights stay as-is).")]
-	[SerializeField] private bool enableDirector = true;
+	[Tooltip("Master switch — uncheck to disable this director entirely (lights stay as-is). DEFAULT OFF: user manually lit F4 bright; the director would override that to pitch-black on Play. Toggle on only if you want the original 'F4 is dark until F3 is cleared' design beat back.")]
+	[SerializeField] private bool enableDirector = false;
 
 	[Tooltip("DESIGN INTENT: F4 must be pitch black BEFORE the player ever arrives — that's the whole point (player needs the torch). Set FALSE to apply Dark at scene-load. Set TRUE only if F4 lights bleed visibly through floor gaps in the editor.")]
 	[SerializeField] private bool onlyWhilePlayerOnF4 = false;

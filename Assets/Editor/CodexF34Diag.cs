@@ -556,6 +556,49 @@ public static class CodexF34Diag
 		Debug.Log(sb.ToString());
 	}
 
+	[MenuItem("Tools/Codex/F34/Light: Brighten F4 + Disable Dark Director")]
+	public static void BrightenF4AndDisableDarkDirector()
+	{
+		const float intensityMultiplier = 1.6f;
+		const float floor4MinY = -1f;
+
+		// 1) Disable the dark director so it stops turning F4 lights off on Play.
+		int directorsDisabled = 0;
+		foreach (var d in Object.FindObjectsByType<CodexFloor4DarkDirector>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (d == null) continue;
+			var so = new SerializedObject(d);
+			var prop = so.FindProperty("enableDirector");
+			if (prop != null && prop.boolValue)
+			{
+				prop.boolValue = false;
+				so.ApplyModifiedProperties();
+				directorsDisabled++;
+			}
+		}
+
+		// 2) Boost every non-directional F4 light's intensity.
+		int boosted = 0;
+		foreach (var lt in Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (lt == null) continue;
+			if (lt.type == LightType.Directional) continue;
+			if (lt.transform.position.y < floor4MinY) continue;
+
+			Undo.RecordObject(lt, "Brighten F4 Light");
+			lt.intensity *= intensityMultiplier;
+			lt.enabled = true;
+			boosted++;
+		}
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] F4 brightness — disabled {directorsDisabled} dark director(s), boosted {boosted} F4 light(s) by {intensityMultiplier:F1}x. Scene SAVED.");
+	}
+
 	[MenuItem("Tools/Codex/F34/Finalize: Remove F3 Test Pickups + Place Gun Near F4 Lift")]
 	public static void FinalizeScenePickups()
 	{

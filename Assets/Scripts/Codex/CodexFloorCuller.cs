@@ -109,11 +109,22 @@ public class CodexFloorCuller : MonoBehaviour
 			float height = b.size.y;
 			if (height > spanAlwaysVisibleMeters) { alwaysCount++; continue; }
 
-			int floor = ClassifyByCentre(b.center.y);
-			if (floor < 1 || floor > 4) { alwaysCount++; continue; }
-
-			floorRenderers[floor].Add(r);
-			floorCounts[floor]++;
+			// Bounds-overlap classification: a renderer goes in EVERY floor whose Y range it
+			// touches. Critical for shared ceiling/floor slabs (F1 ceiling = F2 floor — same mesh,
+			// must be visible from both floors). Centre-only classification used to hide these.
+			bool tagged = false;
+			for (int f = 1; f <= 4; f++)
+			{
+				float fBottom = FloorBottomYInclusive(f);
+				float fTop = FloorTopYInclusive(f);
+				if (b.max.y >= fBottom - boundaryTolerance && b.min.y <= fTop + boundaryTolerance)
+				{
+					floorRenderers[f].Add(r);
+					floorCounts[f]++;
+					tagged = true;
+				}
+			}
+			if (!tagged) alwaysCount++;
 		}
 
 		built = true;
@@ -136,12 +147,35 @@ public class CodexFloorCuller : MonoBehaviour
 
 	private int ClassifyByCentre(float centreY)
 	{
-		// Generous boundaries — a renderer's centre Y is checked against each floor's range
-		// padded by boundaryTolerance.
+		// Kept for reference — not used after the bounds-overlap rewrite.
 		if (centreY < floor1MaxY + boundaryTolerance) return 1;
 		if (centreY < floor2MaxY + boundaryTolerance) return 2;
 		if (centreY < floor3MaxY + boundaryTolerance) return 3;
 		return 4;
+	}
+
+	private float FloorBottomYInclusive(int floor)
+	{
+		switch (floor)
+		{
+			case 1: return -1000f;
+			case 2: return floor1MaxY;
+			case 3: return floor2MaxY;
+			case 4: return floor3MaxY;
+			default: return 0f;
+		}
+	}
+
+	private float FloorTopYInclusive(int floor)
+	{
+		switch (floor)
+		{
+			case 1: return floor1MaxY;
+			case 2: return floor2MaxY;
+			case 3: return floor3MaxY;
+			case 4: return 1000f;
+			default: return 0f;
+		}
 	}
 
 	private bool IsAlwaysVisible(Transform t)
@@ -205,6 +239,8 @@ public class CodexFloorCuller : MonoBehaviour
 		}
 	}
 
+	private readonly HashSet<Renderer> _visibleSet = new HashSet<Renderer>();
+
 	private void UpdateVisibility(int newFloor)
 	{
 		currentFloor = newFloor;
@@ -217,18 +253,35 @@ public class CodexFloorCuller : MonoBehaviour
 		bool nearBottom = newFloor > 1 && Mathf.Abs(y - FloorBottomY(newFloor)) < boundaryBlend;
 		bool nearTop = newFloor < 4 && Mathf.Abs(y - FloorTopY(newFloor)) < boundaryBlend;
 
+		// PHASE 1 — collect every renderer that any "visible" floor tags. A renderer tagged for
+		// multiple floors (shared ceiling/floor slab) shows up if ANY of its floors is visible.
+		_visibleSet.Clear();
 		for (int f = 1; f <= 4; f++)
 		{
-			bool show = (f == newFloor)
+			bool floorVisible = (f == newFloor)
 				|| (nearBottom && f == newFloor - 1)
 				|| (nearTop && f == newFloor + 1);
+			if (!floorVisible) continue;
+			var list = floorRenderers[f];
+			if (list == null) continue;
+			for (int i = 0; i < list.Count; i++)
+				if (list[i] != null) _visibleSet.Add(list[i]);
+		}
 
+		// PHASE 2 — single pass over every tracked renderer. Show = membership in _visibleSet.
+		// This handles multi-floor-tagged renderers correctly: a shared slab tagged F1+F2 stays
+		// enabled when EITHER floor is visible, instead of being toggled per-floor and ending
+		// the loop disabled.
+		for (int f = 1; f <= 4; f++)
+		{
 			var list = floorRenderers[f];
 			if (list == null) continue;
 			for (int i = 0; i < list.Count; i++)
 			{
 				var r = list[i];
-				if (r != null && r.enabled != show) r.enabled = show;
+				if (r == null) continue;
+				bool show = _visibleSet.Contains(r);
+				if (r.enabled != show) r.enabled = show;
 			}
 		}
 	}

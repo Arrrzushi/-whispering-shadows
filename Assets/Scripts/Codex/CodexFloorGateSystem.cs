@@ -154,15 +154,22 @@ public class CodexFloorGateSystem : MonoBehaviour
             Debug.Log("[FloorGate] All 5 Floor-3 evidence captured — Floor 4 lights + rooms unlock.");
         }
 
-        // Check if we unlocked a new floor
+        // Check if we unlocked a new floor.
+        // SPECIAL CASE: completing Floor 2's evidence unlocks BOTH Floor 3 AND Floor 4 at once
+        // (design beat: player sees two lift buttons light up simultaneously — the misdirection
+        // to F4 first via the elevator note).
         for (int f = 1; f <= 3; f++)
         {
             int idx = f - 1;
             if (floorEvidence[idx] >= requiredPhotosPerFloor && highestUnlockedFloor <= f)
             {
-                highestUnlockedFloor = f + 1;
-                ShowFloorUnlockMessage(f + 1);
-                Debug.Log($"[FloorGate] Floor {f + 1} UNLOCKED! ({floorEvidence[idx]} evidence on floor {f})");
+                int target = (f == 2) ? 4 : f + 1;
+                highestUnlockedFloor = target;
+                ShowFloorUnlockMessage(target);
+                if (f == 2)
+                    Debug.Log($"[FloorGate] Floors 3 + 4 UNLOCKED simultaneously! ({floorEvidence[idx]} evidence on floor 2)");
+                else
+                    Debug.Log($"[FloorGate] Floor {target} UNLOCKED! ({floorEvidence[idx]} evidence on floor {f})");
             }
         }
 
@@ -172,7 +179,10 @@ public class CodexFloorGateSystem : MonoBehaviour
     private void ShowFloorUnlockMessage(int floor)
     {
         if (floorUnlockText == null) return;
-        floorUnlockText.text = $"FLOOR {floor} UNLOCKED";
+        // Special copy for the F2 -> F3+F4 dual unlock
+        floorUnlockText.text = (floor == 4 && highestUnlockedFloor == 4)
+            ? "FLOORS 3 + 4 UNLOCKED"
+            : $"FLOOR {floor} UNLOCKED";
         floorUnlockText.enabled = true;
         unlockMessageTimer = 3f;
     }
