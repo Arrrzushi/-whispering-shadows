@@ -556,6 +556,47 @@ public static class CodexF34Diag
 		Debug.Log(sb.ToString());
 	}
 
+	[MenuItem("Tools/Codex/F34/Spider: Swap To Wall-Crawler AI")]
+	public static void SwapSpiderToWallCrawler()
+	{
+		int changed = 0;
+
+		// 1) Scene instance(s) named *Spider*
+		foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (t == null) continue;
+			if (t.name.IndexOf("HorrorSpider", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+			var go = t.gameObject;
+			var legacy = go.GetComponent<CodexSpiderGhost>();
+			if (legacy != null) Object.DestroyImmediate(legacy);
+			if (go.GetComponent<CodexWallCrawlerGhost>() == null) go.AddComponent<CodexWallCrawlerGhost>();
+			Debug.Log($"[F34Diag] Scene spider '{GetFullPath(t)}' swapped to CodexWallCrawlerGhost.");
+			changed++;
+		}
+
+		// 2) The prefab asset (so a rebuild / future placement keeps the new brain)
+		const string prefabPath = "Assets/Prefabs/F34/HorrorSpider.prefab";
+		var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+		if (prefab != null)
+		{
+			var contents = PrefabUtility.LoadPrefabContents(prefabPath);
+			var legacy = contents.GetComponent<CodexSpiderGhost>();
+			if (legacy != null) Object.DestroyImmediate(legacy, true);
+			if (contents.GetComponent<CodexWallCrawlerGhost>() == null) contents.AddComponent<CodexWallCrawlerGhost>();
+			PrefabUtility.SaveAsPrefabAsset(contents, prefabPath);
+			PrefabUtility.UnloadPrefabContents(contents);
+			Debug.Log($"[F34Diag] Prefab {prefabPath} swapped to CodexWallCrawlerGhost.");
+			changed++;
+		}
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Spider -> Wall-Crawler swap complete ({changed} object(s)). Scene SAVED.");
+	}
+
 	[MenuItem("Tools/Codex/F34/Light: Brighten F4 + Disable Dark Director")]
 	public static void BrightenF4AndDisableDarkDirector()
 	{

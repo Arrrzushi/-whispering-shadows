@@ -1871,7 +1871,7 @@ GameObject:
   - component: {fileID: 4915087187845085053}
   - component: {fileID: 1582969774915458574}
   - component: {fileID: 9184232321261723054}
-  - component: {fileID: 8655683674926212890}
+  - component: {fileID: 6733554637439726578}
   m_Layer: 0
   m_Name: HorrorSpider
   m_TagString: Untagged
@@ -1990,7 +1990,7 @@ CapsuleCollider:
   m_Height: 0.8
   m_Direction: 1
   m_Center: {x: 0, y: 0.4, z: 0}
---- !u!114 &8655683674926212890
+--- !u!114 &6733554637439726578
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -1999,19 +1999,38 @@ MonoBehaviour:
   m_GameObject: {fileID: 7487633838113894817}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 67bbd21d5a4f72e4faf63ab9dd3da468, type: 3}
+  m_Script: {fileID: 11500000, guid: f28598321c0413d48bb743654af46967, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  walkSpeed: 1.6
-  chaseSpeed: 3
-  sightDistance: 9
-  fovDegrees: 90
+  crawlSpeed: 1.4
+  turnSpeed: 9
+  hoverDistance: 0.12
+  stalkBias: 0.4
+  twitchAmount: 0.5
+  twitchFreq: 2.5
+  freezeIntervalRange: {x: 3, y: 7}
+  freezeDuration: 0.4
+  glueExtra: 0.5
+  forwardProbe: 0.6
+  edgeProbeAhead: 0.35
+  cornerNormalDeg: 22
+  acquireRadius: 6
+  ceilingProbe: 3.4
+  retryInterval: 0.5
+  reattachSnap: 0.5
+  attackTriggerDistance: 3.5
+  verticalSlack: 1.6
+  lungeSpeed: 7
+  maxLungeSeconds: 1.5
+  attackCooldown: 2
   killDistance: 1.4
-  losMask:
-    serializedVersion: 2
-    m_Bits: 4294967295
   meatSenseRadius: 4
   meatEatSeconds: 45
+  f4FloorMinY: -1
+  f4FloorY: 0.06
+  wallMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
   speedParam: Speed
   eatBool: Eating
   skitterLoop: Audio/Scares/spider_skitter_loop
