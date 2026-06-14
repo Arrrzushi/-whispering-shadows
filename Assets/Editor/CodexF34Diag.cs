@@ -556,50 +556,73 @@ public static class CodexF34Diag
 		Debug.Log(sb.ToString());
 	}
 
+	private const float BowlTargetSize = 0.5f; // metres, max horizontal dimension
+	private const float MeatTargetSize = 0.18f;
+
+	// Scale a freshly-instantiated model so its largest renderer-bounds dimension == targetMax metres.
+	private static void ResizeToMax(GameObject go, float targetMax)
+	{
+		var rends = go.GetComponentsInChildren<Renderer>(true);
+		if (rends == null || rends.Length == 0) return;
+		Bounds b = rends[0].bounds;
+		for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+		float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+		if (maxDim > 0.0001f)
+			go.transform.localScale *= targetMax / maxDim;
+	}
+
+	private static void StripImportLightsCameras(string resourcePath)
+	{
+		string assetPath = "Assets/Resources/" + resourcePath + ".glb";
+		var imp = UnityEditor.AssetImporter.GetAtPath(assetPath) as UnityEditor.ModelImporter;
+		if (imp == null) return;
+		bool changed = false;
+		if (imp.importLights) { imp.importLights = false; changed = true; }
+		if (imp.importCameras) { imp.importCameras = false; changed = true; }
+		if (changed) imp.SaveAndReimport();
+	}
+
 	[MenuItem("Tools/Codex/F34/Place Feeding Bowl On F4")]
 	public static void PlaceFeedingBowl()
 	{
 		const string name = "Codex_FeedingBowl";
-		var existing = GameObject.Find(name);
+
+		// Strip any baked lights/cameras from the user's GLB exports first.
+		StripImportLightsCameras("Models/feeding_bowl");
+		StripImportLightsCameras("Models/Meat");
+
+		// Remove a previous bowl so we re-place cleanly with the real model + correct size.
+		var prev = GameObject.Find(name);
+		if (prev != null) Object.DestroyImmediate(prev);
 
 		// Position: F4 floor near the lift, nudged toward a corner. User can drag it anywhere on F4.
 		var lift4 = GameObject.Find("lift_model (4)");
 		Vector3 basePos = lift4 != null ? lift4.transform.position : new Vector3(0f, 0.06f, 0f);
 		Vector3 pos = new Vector3(basePos.x + 4f, basePos.y + 2f, basePos.z - 3f);
 		if (Physics.Raycast(pos, Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore))
-			pos = hit.point + Vector3.up * 0.04f;
+			pos = hit.point + Vector3.up * 0.02f;
 		else
-			pos.y = 0.1f;
+			pos.y = 0.08f;
 
+		// --- Bowl ---
 		GameObject bowl;
-		if (existing != null)
-		{
-			bowl = existing;
-		}
+		var bowlModel = Resources.Load<GameObject>("Models/feeding_bowl") ?? Resources.Load<GameObject>("Models/bowl");
+		bool real = bowlModel != null;
+		if (real)
+			bowl = (GameObject)PrefabUtility.InstantiatePrefab(bowlModel);
 		else
 		{
-			// Prefer the user's real model if they've dropped it into Resources/Models/.
-			var model = Resources.Load<GameObject>("Models/feeding_bowl");
-			if (model == null) model = Resources.Load<GameObject>("Models/bowl");
-			if (model != null)
-			{
-				bowl = (GameObject)PrefabUtility.InstantiatePrefab(model);
-			}
-			else
-			{
-				// Placeholder bowl: a flattened cylinder. Swap for the Blender model later.
-				bowl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-				bowl.transform.localScale = new Vector3(0.4f, 0.07f, 0.4f);
-				var r = bowl.GetComponent<Renderer>();
-				if (r != null) { r.material = new Material(Shader.Find("Universal Render Pipeline/Lit")); r.material.color = new Color(0.45f, 0.3f, 0.2f); }
-			}
-			bowl.name = name;
+			bowl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+			bowl.transform.localScale = new Vector3(0.4f, 0.07f, 0.4f);
+			var r = bowl.GetComponent<Renderer>();
+			if (r != null) { r.material = new Material(Shader.Find("Universal Render Pipeline/Lit")); r.material.color = new Color(0.45f, 0.3f, 0.2f); }
 		}
-
+		bowl.name = name;
+		if (real) ResizeToMax(bowl, BowlTargetSize);
 		bowl.transform.position = pos;
+		bowl.transform.rotation = Quaternion.identity;
 		bowl.layer = 0;
 
-		// Strip baked Sketchfab Lights/Cameras if the real model carries them.
 		foreach (var l in bowl.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
 		foreach (var c in bowl.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
 
@@ -610,8 +633,28 @@ public static class CodexF34Diag
 			bc.center = new Vector3(0f, 0.15f, 0f);
 		}
 
-		if (bowl.GetComponent<CodexFeedingBowl>() == null)
-			bowl.AddComponent<CodexFeedingBowl>();
+		var feeder = bowl.GetComponent<CodexFeedingBowl>();
+		if (feeder == null) feeder = bowl.AddComponent<CodexFeedingBowl>();
+
+		// --- Meat in bowl (the "fed" visual) ---
+		var meatModel = Resources.Load<GameObject>("Models/Meat") ?? Resources.Load<GameObject>("Models/meat");
+		if (meatModel != null)
+		{
+			var meat = (GameObject)PrefabUtility.InstantiatePrefab(meatModel);
+			meat.name = "MeatInBowl";
+			ResizeToMax(meat, MeatTargetSize);
+			meat.transform.SetParent(bowl.transform, false);
+			meat.transform.localPosition = new Vector3(0f, 0.12f, 0f); // sit it just inside the bowl
+			foreach (var l in meat.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
+			foreach (var c in meat.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
+			foreach (var col in meat.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(col);
+			meat.SetActive(false);
+
+			// Wire it into CodexFeedingBowl.meatInBowlVisual (private SerializeField).
+			var so = new SerializedObject(feeder);
+			var prop = so.FindProperty("meatInBowlVisual");
+			if (prop != null) { prop.objectReferenceValue = meat; so.ApplyModifiedProperties(); }
+		}
 
 		Selection.activeGameObject = bowl;
 		EditorGUIUtility.PingObject(bowl);
@@ -621,7 +664,7 @@ public static class CodexF34Diag
 		if (!string.IsNullOrEmpty(scene.path))
 			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
 
-		Debug.Log($"[F34Diag] Feeding bowl placed at {pos}. Drag it to the corner you want; bring meat + press E to feed (3s) -> spider lured 15s. Scene SAVED.");
+		Debug.Log($"[F34Diag] Feeding bowl ({(real ? "REAL model" : "placeholder")}) placed at {pos}, sized to ~{BowlTargetSize}m, meat-in-bowl wired. Drag to your corner. Bring meat + press E (3s) -> spider lured 15s. Scene SAVED.");
 	}
 
 	[MenuItem("Tools/Codex/F34/Spider: Swap To Wall-Crawler AI")]
