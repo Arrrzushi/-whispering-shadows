@@ -15,7 +15,7 @@ using UnityEngine.AI; // only to DISABLE any NavMeshAgent — this ghost never u
 [DisallowMultipleComponent]
 public class CodexWallCrawlerGhost : MonoBehaviour
 {
-	private enum State { Seeking, Crawling, Descending, Eating, Returning }
+	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase }
 
 	[Header("Crawl")]
 	[SerializeField] private float crawlSpeed = 1.4f;
@@ -55,6 +55,17 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	[Header("Meat")]
 	[SerializeField] private float meatSenseRadius = 4f;
 	[SerializeField] private float meatEatSeconds = 45f;
+
+	[Header("Doors / ground chase")]
+	[Tooltip("If the spider can't reach you on the walls (you ducked into a room, or it got pinned), it drops to the floor and chases on the NavMesh — opening unlocked doors on the way — then climbs a wall again.")]
+	[SerializeField] private float groundChaseSpeed = 3f;
+	[Tooltip("Max seconds spent ground-chasing before it tries to climb a wall again.")]
+	[SerializeField] private float maxGroundSeconds = 9f;
+	[Tooltip("Radius within which the spider creepily swings open closed (unlocked) doors.")]
+	[SerializeField] private float doorOpenRange = 3f;
+	[Tooltip("Seconds of barely moving on a wall before it gives up that spot and drops to a ground chase (anti-stuck).")]
+	[SerializeField] private float stuckSeconds = 1.3f;
+	[SerializeField] private float stuckProgress = 0.35f;
 
 	[Header("Floor / isolation")]
 	[Tooltip("Player must be ABOVE this Y (i.e. on Floor 4) for the ghost to do anything. Below it the ghost is inert + silent.")]
@@ -100,17 +111,32 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	private int lostStreak;
 	private CodexMeatBait targetBait;
 
+	private NavMeshAgent agent;        // disabled while wall-crawling; enabled for ground chase
+	private float groundTimer, groundRepath, doorScanTimer;
+	private Vector3 stuckCheckPos;
+	private float stuckTimer;
+
 	private AudioSource srcSkitter, srcEat, srcOneShot;
 	private readonly RaycastHit[] castBuf = new RaycastHit[16];
+	private readonly Collider[] doorBuf = new Collider[16];
 
 	private void Awake()
 	{
 		anim = GetComponentInChildren<Animator>();
 		if (anim != null) anim.applyRootMotion = false;
 
-		// Kill any NavMeshAgent so it can't snap the kinematic transform back to the floor mesh.
-		var agent = GetComponent<NavMeshAgent>();
-		if (agent != null) agent.enabled = false;
+		// Keep a reference to the NavMeshAgent. It's DISABLED while wall-crawling (so it can't snap
+		// the transform back to the floor), and re-enabled only for the ground-chase / door-entry mode.
+		agent = GetComponent<NavMeshAgent>();
+		if (agent != null)
+		{
+			agent.speed = groundChaseSpeed;
+			agent.angularSpeed = 540f;
+			agent.acceleration = 16f;
+			agent.autoBraking = false;
+			agent.obstacleAvoidanceType = ObstacleAvoidanceType.NoObstacleAvoidance;
+			agent.enabled = false;
+		}
 
 		// Defensive: if the old floor-spider brain is still on this object, silence it — two brains
 		// driving one transform/Animator/AudioSource set would fight.
@@ -188,13 +214,36 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			if (bait != null) { targetBait = bait; EnterEating(); }
 		}
 
+		// Anti-stuck: if a wall-state has barely moved for a while, it's pinned at an edge/corner.
+		// Drop to a ground chase (robust NavMesh) so it can never stay stuck on a wall.
+		if (state == State.Crawling || state == State.Returning)
+		{
+			stuckTimer += dt;
+			if ((transform.position - stuckCheckPos).sqrMagnitude > stuckProgress * stuckProgress)
+			{
+				stuckCheckPos = transform.position;
+				stuckTimer = 0f;
+			}
+			else if (stuckTimer > stuckSeconds)
+			{
+				stuckTimer = 0f;
+				EnterGroundChase();
+			}
+		}
+		else
+		{
+			stuckCheckPos = transform.position;
+			stuckTimer = 0f;
+		}
+
 		switch (state)
 		{
-			case State.Seeking:    TickSeeking(dt); break;
-			case State.Crawling:   TickCrawling(dt); break;
-			case State.Descending: TickDescending(dt); break;
-			case State.Eating:     TickEating(dt); break;
-			case State.Returning:  TickReturning(dt); break;
+			case State.Seeking:     TickSeeking(dt); break;
+			case State.Crawling:    TickCrawling(dt); break;
+			case State.Descending:  TickDescending(dt); break;
+			case State.Eating:      TickEating(dt); break;
+			case State.Returning:   TickReturning(dt); break;
+			case State.GroundChase: TickGroundChase(dt); break;
 		}
 
 		EnforceBounds(); // anti-escape safety net — runs after all movement
@@ -214,6 +263,18 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	private void TickCrawling(float dt)
 	{
 		if (ShouldDescend()) { EnterDescending(); return; }
+
+		// If you've slipped behind a closed (unlocked) door, come DOWN off the wall and go through it.
+		doorScanTimer -= dt;
+		if (doorScanTimer <= 0f)
+		{
+			doorScanTimer = 0.5f;
+			if (Vector3.Distance(transform.position, player.position) < 12f && PathToPlayerBlockedByDoor())
+			{
+				EnterGroundChase();
+				return;
+			}
+		}
 
 		// Creepy micro-pause (Crawling ONLY — never stalls a lunge/eat).
 		freezeCountdown -= dt;
@@ -388,8 +449,116 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		return found;
 	}
 
+	// ───────────────────────── GROUND CHASE / DOORS ─────────────────────────
+
+	/// <summary>Enable/disable the NavMeshAgent. Wall-crawl needs it OFF (transform-driven);
+	/// ground chase needs it ON.</summary>
+	private void SetAgent(bool on)
+	{
+		if (agent == null) return;
+		if (on)
+		{
+			if (!agent.enabled) agent.enabled = true;
+			// Generous radius so a spider high on a wall/ceiling can find the floor below and "drop" onto it.
+			if (agent.isActiveAndEnabled && !agent.isOnNavMesh
+				&& NavMesh.SamplePosition(transform.position, out var h, 12f, NavMesh.AllAreas))
+				agent.Warp(h.position);
+			if (agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = false;
+			agent.speed = groundChaseSpeed;
+		}
+		else if (agent.enabled)
+		{
+			agent.enabled = false;
+		}
+	}
+
+	private void EnterGroundChase()
+	{
+		state = State.GroundChase;
+		groundTimer = maxGroundSeconds;
+		groundRepath = 0f;
+		stuckTimer = 0f;
+		// Stand the spider upright as it drops to the floor (no longer belly-to-wall).
+		surfaceNormal = Vector3.up;
+		SetAgent(true);
+		PlayOneShot(hissClip, 0.7f);
+	}
+
+	private void TickGroundChase(float dt)
+	{
+		// Touch-kill on the floor too.
+		if (Vector3.Distance(transform.position, player.position) <= killDistance)
+		{
+			if (kill != null && !kill.IsDead) { kill.Kill(null, transform); handledKill = true; }
+			return;
+		}
+
+		OpenNearbyDoors();
+
+		if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+		{
+			groundRepath -= dt;
+			if (groundRepath <= 0f) { groundRepath = 0.3f; agent.SetDestination(player.position); }
+			// Face travel direction.
+			Vector3 v = agent.velocity; v.y = 0f;
+			if (v.sqrMagnitude > 0.04f)
+				transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(v.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+		}
+		else
+		{
+			// Couldn't get on the NavMesh — bail back to seeking a wall.
+			SetAgent(false);
+			state = State.Seeking;
+			retryTimer = retryInterval;
+			return;
+		}
+
+		// After a while, climb a wall again for variety (only if the player is reachable/open).
+		groundTimer -= dt;
+		if (groundTimer <= 0f)
+		{
+			if (AcquireSurface(out var h)) { SetAgent(false); AttachToSurface(h); }
+			else groundTimer = 2.5f;
+		}
+	}
+
+	private void OpenNearbyDoors()
+	{
+		int n = Physics.OverlapSphereNonAlloc(transform.position, doorOpenRange, doorBuf, ~0, QueryTriggerInteraction.Collide);
+		for (int i = 0; i < n; i++)
+		{
+			if (doorBuf[i] == null) continue;
+			var d = doorBuf[i].GetComponentInParent<WhisperingShadows.Interactables.HingedDoorInteractable>();
+			if (d != null && !d.IsOpen && !d.IsMoving && !d.Locked)
+				d.Toggle(); // creepy: the door swings open as the spider arrives
+		}
+	}
+
+	/// <summary>True if the first solid thing between the spider and the player is a DOOR (you ducked into a room).</summary>
+	private bool PathToPlayerBlockedByDoor()
+	{
+		Vector3 origin = transform.position - surfaceNormal * (bodyExtent * 0.5f);
+		Vector3 to = (player.position + Vector3.up * 0.5f) - origin;
+		float dist = to.magnitude;
+		if (dist < 0.1f) return false;
+
+		int n = Physics.RaycastNonAlloc(origin, to.normalized, castBuf, dist, wallMask, QueryTriggerInteraction.Ignore);
+		float bestDist = float.MaxValue;
+		Transform bt = null;
+		for (int i = 0; i < n; i++)
+		{
+			var t = castBuf[i].transform;
+			if (t == null) continue;
+			if (player != null && (t == player || t.IsChildOf(player))) continue;
+			if (t.IsChildOf(transform)) continue;
+			if (castBuf[i].distance < bestDist) { bestDist = castBuf[i].distance; bt = t; }
+		}
+		return bt != null && IsDoor(bt);
+	}
+
 	private void AttachToSurface(RaycastHit hit)
 	{
+		SetAgent(false);
 		surfaceNormal = hit.normal;
 		transform.position = hit.point + surfaceNormal * hoverDistance;
 		// Prefer an upward-along-wall tangent so it climbs creepily; fall back to horizontal.
@@ -422,6 +591,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	private void EnterDescending()
 	{
+		SetAgent(false);
 		state = State.Descending;
 		lungeTimer = maxLungeSeconds;
 		PlayOneShot(hissClip, 0.95f);
@@ -464,6 +634,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	private void EnterReturning()
 	{
+		SetAgent(false);
 		state = State.Returning;
 	}
 
@@ -491,6 +662,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	private void EnterEating()
 	{
+		SetAgent(false);
 		state = State.Eating;
 		eatTimer = meatEatSeconds;
 		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, true);
@@ -582,6 +754,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	{
 		// Snap back into play: reattach onto a wall near the player (creepy reappearance), or
 		// fall back to spawn. Never leaves the spider drifting in the void.
+		SetAgent(false);
 		transform.position = player.position + Vector3.up * 1.0f;
 		if (AcquireSurface(out var h))
 		{
