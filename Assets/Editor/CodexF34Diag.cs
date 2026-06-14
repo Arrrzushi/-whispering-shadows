@@ -556,6 +556,74 @@ public static class CodexF34Diag
 		Debug.Log(sb.ToString());
 	}
 
+	[MenuItem("Tools/Codex/F34/Place Feeding Bowl On F4")]
+	public static void PlaceFeedingBowl()
+	{
+		const string name = "Codex_FeedingBowl";
+		var existing = GameObject.Find(name);
+
+		// Position: F4 floor near the lift, nudged toward a corner. User can drag it anywhere on F4.
+		var lift4 = GameObject.Find("lift_model (4)");
+		Vector3 basePos = lift4 != null ? lift4.transform.position : new Vector3(0f, 0.06f, 0f);
+		Vector3 pos = new Vector3(basePos.x + 4f, basePos.y + 2f, basePos.z - 3f);
+		if (Physics.Raycast(pos, Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore))
+			pos = hit.point + Vector3.up * 0.04f;
+		else
+			pos.y = 0.1f;
+
+		GameObject bowl;
+		if (existing != null)
+		{
+			bowl = existing;
+		}
+		else
+		{
+			// Prefer the user's real model if they've dropped it into Resources/Models/.
+			var model = Resources.Load<GameObject>("Models/feeding_bowl");
+			if (model == null) model = Resources.Load<GameObject>("Models/bowl");
+			if (model != null)
+			{
+				bowl = (GameObject)PrefabUtility.InstantiatePrefab(model);
+			}
+			else
+			{
+				// Placeholder bowl: a flattened cylinder. Swap for the Blender model later.
+				bowl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+				bowl.transform.localScale = new Vector3(0.4f, 0.07f, 0.4f);
+				var r = bowl.GetComponent<Renderer>();
+				if (r != null) { r.material = new Material(Shader.Find("Universal Render Pipeline/Lit")); r.material.color = new Color(0.45f, 0.3f, 0.2f); }
+			}
+			bowl.name = name;
+		}
+
+		bowl.transform.position = pos;
+		bowl.layer = 0;
+
+		// Strip baked Sketchfab Lights/Cameras if the real model carries them.
+		foreach (var l in bowl.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
+		foreach (var c in bowl.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
+
+		if (bowl.GetComponentInChildren<Collider>(true) == null)
+		{
+			var bc = bowl.AddComponent<BoxCollider>();
+			bc.size = new Vector3(0.5f, 0.3f, 0.5f);
+			bc.center = new Vector3(0f, 0.15f, 0f);
+		}
+
+		if (bowl.GetComponent<CodexFeedingBowl>() == null)
+			bowl.AddComponent<CodexFeedingBowl>();
+
+		Selection.activeGameObject = bowl;
+		EditorGUIUtility.PingObject(bowl);
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Feeding bowl placed at {pos}. Drag it to the corner you want; bring meat + press E to feed (3s) -> spider lured 15s. Scene SAVED.");
+	}
+
 	[MenuItem("Tools/Codex/F34/Spider: Swap To Wall-Crawler AI")]
 	public static void SwapSpiderToWallCrawler()
 	{

@@ -115,6 +115,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	private float groundTimer, groundRepath, doorScanTimer;
 	private Vector3 stuckCheckPos;
 	private float stuckTimer;
+	private CodexFeedingBowl luredBowl;
 
 	private AudioSource srcSkitter, srcEat, srcOneShot;
 	private readonly RaycastHit[] castBuf = new RaycastHit[16];
@@ -207,8 +208,23 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		if (cooldownTimer > 0f) cooldownTimer -= dt;
 		if (wrapDebounce > 0f) wrapDebounce -= dt;
 
-		// Meat overrides crawl/stalk/return — but never an in-progress kill lunge or active eat.
-		if (state != State.Eating && state != State.Descending)
+		// TOP PRIORITY: a fed feeding bowl lures the spider from anywhere — it abandons the chase,
+		// goes to the bowl, and eats for the bowl's lure window. Overrides everything except a kill.
+		var bowl = CodexFeedingBowl.Active;
+		if (bowl != null && bowl.IsLuring)
+		{
+			if (state != State.LuredToBowl) EnterLure(bowl);
+		}
+		else if (state == State.LuredToBowl)
+		{
+			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+			if (srcEat != null) srcEat.Stop();
+			luredBowl = null;
+			EnterReturning();
+		}
+
+		// Thrown-meat bait override — but never during a kill lunge, an active eat, or a bowl lure.
+		if (state != State.Eating && state != State.Descending && state != State.LuredToBowl)
 		{
 			var bait = FindNearestBait();
 			if (bait != null) { targetBait = bait; EnterEating(); }
@@ -244,6 +260,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			case State.Eating:      TickEating(dt); break;
 			case State.Returning:   TickReturning(dt); break;
 			case State.GroundChase: TickGroundChase(dt); break;
+			case State.LuredToBowl: TickLure(dt); break;
 		}
 
 		EnforceBounds(); // anti-escape safety net — runs after all movement
@@ -519,6 +536,54 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		{
 			if (AcquireSurface(out var h)) { SetAgent(false); AttachToSurface(h); }
 			else groundTimer = 2.5f;
+		}
+	}
+
+	private void EnterLure(CodexFeedingBowl bowl)
+	{
+		luredBowl = bowl;
+		state = State.LuredToBowl;
+		SetAgent(true);
+		PlayOneShot(hissClip, 0.6f);
+	}
+
+	private void TickLure(float dt)
+	{
+		if (luredBowl == null || !luredBowl.IsLuring)
+		{
+			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+			if (srcEat != null) srcEat.Stop();
+			luredBowl = null;
+			EnterReturning();
+			return;
+		}
+
+		Vector3 target = luredBowl.EatPoint;
+		float d = Vector3.Distance(transform.position, target);
+
+		if (d > 1.6f)
+		{
+			// Travel to the bowl on the NavMesh.
+			if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+			{
+				agent.isStopped = false;
+				agent.SetDestination(target);
+				Vector3 v = agent.velocity; v.y = 0f;
+				if (v.sqrMagnitude > 0.04f)
+					transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(v.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+			}
+			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+			if (srcEat != null) srcEat.volume = Mathf.Lerp(srcEat.volume, 0f, dt * 3f);
+		}
+		else
+		{
+			// At the bowl — feast.
+			if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = true;
+			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, true);
+			if (srcEat != null) { srcEat.volume = 0.85f; if (srcEat.clip != null && !srcEat.isPlaying) srcEat.Play(); }
+			Vector3 f = target - transform.position; f.y = 0f;
+			if (f.sqrMagnitude > 0.01f)
+				transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(f.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
 		}
 	}
 
