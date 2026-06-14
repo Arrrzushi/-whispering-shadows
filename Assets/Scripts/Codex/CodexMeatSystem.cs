@@ -58,23 +58,31 @@ public class CodexMeatHolder : MonoBehaviour
 		var tGo = new GameObject("MeatCountText");
 		tGo.transform.SetParent(go.transform, false);
 		var rt = tGo.AddComponent<RectTransform>();
-		rt.anchorMin = rt.anchorMax = new Vector2(0f, 0f);
-		rt.pivot = new Vector2(0f, 0.5f);
-		rt.sizeDelta = new Vector2(220f, 40f);
-		rt.anchoredPosition = new Vector2(40f, 130f);
+		rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f); // top-left, clear of weapon/torch HUD
+		rt.pivot = new Vector2(0f, 1f);
+		rt.sizeDelta = new Vector2(520f, 54f);
+		rt.anchoredPosition = new Vector2(34f, -120f);
 		countText = tGo.AddComponent<Text>();
 		countText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
 		              ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
-		countText.fontSize = 22;
+		countText.fontSize = 30;
+		countText.fontStyle = FontStyle.Bold;
 		countText.alignment = TextAnchor.MiddleLeft;
-		countText.color = new Color(0.9f, 0.35f, 0.35f, 0.9f);
+		countText.color = new Color(1f, 0.45f, 0.32f, 1f);
 		countText.raycastTarget = false;
+		// Dark outline so it reads on any background.
+		var sh = tGo.AddComponent<Shadow>();
+		sh.effectColor = new Color(0f, 0f, 0f, 0.85f);
+		sh.effectDistance = new Vector2(2f, -2f);
 	}
 
 	private void UpdateHud()
 	{
-		if (countText != null)
-			countText.text = $"MEAT  x{meatCount}";
+		if (countText == null) return;
+		if (meatCount > 0)
+			countText.text = $"MEAT PACKS x{meatCount}   (take to the bowl, press E to feed)";
+		else
+			countText.text = "";
 	}
 }
 

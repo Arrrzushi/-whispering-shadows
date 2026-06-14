@@ -21,8 +21,10 @@ public class CodexFeedingBowl : MonoBehaviour, IInteractable
 	[Header("Timing")]
 	[Tooltip("Seconds the player must feed before the meat is placed.")]
 	[SerializeField] private float feedSeconds = 3f;
-	[Tooltip("Seconds the spider stays distracted at the bowl after feeding.")]
+	[Tooltip("Seconds the spider stays distracted EATING at the bowl — the timer starts when it actually reaches the bowl and bites, not when you feed.")]
 	[SerializeField] private float lureSeconds = 15f;
+	[Tooltip("Safety: if the spider never reaches the bowl within this long, the lure ends anyway.")]
+	[SerializeField] private float maxApproachSeconds = 30f;
 	[Tooltip("Player must stay within this distance of the bowl or the feed cancels.")]
 	[SerializeField] private float feedRange = 3.5f;
 
@@ -34,7 +36,9 @@ public class CodexFeedingBowl : MonoBehaviour, IInteractable
 	public Vector3 EatPoint => transform.position;
 
 	private bool feeding;
-	private float lureTimer;
+	private bool eatingStarted;     // set true when the spider reaches the bowl and bites
+	private float eatTimer;         // counts down lureSeconds, only once eating has started
+	private float approachTimer;    // safety cap before the spider arrives
 	private CodexMeatHolder holderCache;
 
 	// HUD
@@ -80,8 +84,8 @@ public class CodexFeedingBowl : MonoBehaviour, IInteractable
 	private IEnumerator FeedRoutine(CodexMeatHolder h)
 	{
 		feeding = true;
-		EnsureHud();
-		hud.enabled = true;
+		try { EnsureHud(); if (hud != null) hud.enabled = true; }
+		catch (System.Exception e) { Debug.LogWarning("[FeedingBowl] HUD setup failed (continuing): " + e.Message); }
 
 		Transform p = h.transform;
 		float t = 0f;
@@ -113,20 +117,43 @@ public class CodexFeedingBowl : MonoBehaviour, IInteractable
 	{
 		IsLuring = true;
 		Active = this;
-		lureTimer = lureSeconds;
-		Debug.Log("[FeedingBowl] Fed — spider lured for " + lureSeconds + "s.");
+		eatingStarted = false;
+		approachTimer = maxApproachSeconds;
+		Debug.Log("[FeedingBowl] Fed — spider drawn to the bowl. 15s eating window starts when it arrives.");
+	}
+
+	/// <summary>Called by the spider once it reaches the bowl and starts eating — starts the 15s window.</summary>
+	public void NotifyEating()
+	{
+		if (eatingStarted) return;
+		eatingStarted = true;
+		eatTimer = lureSeconds;
+		Debug.Log("[FeedingBowl] Spider is eating — " + lureSeconds + "s safe window.");
 	}
 
 	private void Update()
 	{
 		if (!IsLuring) return;
-		lureTimer -= Time.deltaTime;
-		if (lureTimer <= 0f)
+
+		if (eatingStarted)
 		{
-			IsLuring = false;
-			if (Active == this) Active = null;
-			if (meatInBowlVisual != null) meatInBowlVisual.SetActive(false);
+			eatTimer -= Time.deltaTime;
+			if (eatTimer <= 0f) EndLure();
 		}
+		else
+		{
+			// Spider hasn't reached the bowl yet — keep luring, but don't let it hang forever.
+			approachTimer -= Time.deltaTime;
+			if (approachTimer <= 0f) EndLure();
+		}
+	}
+
+	private void EndLure()
+	{
+		IsLuring = false;
+		eatingStarted = false;
+		if (Active == this) Active = null;
+		if (meatInBowlVisual != null) meatInBowlVisual.SetActive(false); // spider ate it
 	}
 
 	private void EnsureHud()
@@ -180,11 +207,28 @@ public class CodexFeedingBowl : MonoBehaviour, IInteractable
 		label.text = "Feeding…";
 	}
 
+	private static Sprite _ringSprite;
+
+	// Generate a white ring sprite at runtime — no dependency on Unity's built-in Knob.psd
+	// (which isn't present in this project and threw "failed to find knob.psd", freezing the feed).
 	private static Sprite BuiltinKnob()
 	{
-		// "UISprite"/"Knob" are the built-in UI sprites; Knob is round and works well for a radial fill.
-		var tex = Resources.GetBuiltinResource<Texture2D>("UI/Skin/Knob.psd");
-		if (tex == null) return null;
-		return Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+		if (_ringSprite != null) return _ringSprite;
+		const int size = 64;
+		var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+		var px = new Color32[size * size];
+		Vector2 c = new Vector2(size * 0.5f, size * 0.5f);
+		float outer = size * 0.5f, inner = size * 0.30f;
+		for (int y = 0; y < size; y++)
+			for (int x = 0; x < size; x++)
+			{
+				float d = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), c);
+				bool ring = d <= outer && d >= inner;
+				px[y * size + x] = ring ? new Color32(255, 255, 255, 255) : new Color32(255, 255, 255, 0);
+			}
+		tex.SetPixels32(px);
+		tex.Apply();
+		_ringSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
+		return _ringSprite;
 	}
 }

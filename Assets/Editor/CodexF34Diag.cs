@@ -532,26 +532,33 @@ public static class CodexF34Diag
 	public static void DumpPickupTransforms()
 	{
 		var sb = new StringBuilder();
-		sb.AppendLine("=== Pickup transforms (Torch/Gun/Meat) ===");
+		sb.AppendLine($"=== Pickup transforms (active scene: '{UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene().name}') ===");
 		foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
 		{
 			if (t == null || t.name == null) continue;
 			string n = t.name;
 			if (!(n.IndexOf("TorchPickup", System.StringComparison.OrdinalIgnoreCase) >= 0
 				|| n.IndexOf("GunPickup", System.StringComparison.OrdinalIgnoreCase) >= 0
-				|| n.IndexOf("MeatPickup", System.StringComparison.OrdinalIgnoreCase) >= 0
-				|| n.IndexOf("GunAndAmmo", System.StringComparison.OrdinalIgnoreCase) >= 0))
+				|| n.IndexOf("Meat", System.StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("GunAndAmmo", System.StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("FeedingBowl", System.StringComparison.OrdinalIgnoreCase) >= 0))
 				continue;
 
 			var p = t.position;
-			var lp = t.localPosition;
-			var ls = t.localScale;
-			var lr = t.localRotation.eulerAngles;
-			sb.AppendLine($"\n'{n}'  path={GetFullPath(t)}");
-			sb.AppendLine($"   worldPos = ({p.x:F2}, {p.y:F2}, {p.z:F2})");
-			sb.AppendLine($"   localPos = ({lp.x:F2}, {lp.y:F2}, {lp.z:F2})");
-			sb.AppendLine($"   localScale = ({ls.x:F3}, {ls.y:F3}, {ls.z:F3})");
-			sb.AppendLine($"   localEuler = ({lr.x:F1}, {lr.y:F1}, {lr.z:F1})");
+			var ls = t.lossyScale;
+			var rends = t.GetComponentsInChildren<Renderer>(true);
+			int rcount = rends.Length;
+			int renabled = 0;
+			Vector3 bsize = Vector3.zero;
+			if (rcount > 0)
+			{
+				Bounds b = rends[0].bounds;
+				for (int i = 0; i < rcount; i++) { if (rends[i].enabled) renabled++; b.Encapsulate(rends[i].bounds); }
+				bsize = b.size;
+			}
+			sb.AppendLine($"\n'{n}'  active={t.gameObject.activeInHierarchy}  path={GetFullPath(t)}");
+			sb.AppendLine($"   worldPos = ({p.x:F2}, {p.y:F2}, {p.z:F2})  lossyScale=({ls.x:F3},{ls.y:F3},{ls.z:F3})");
+			sb.AppendLine($"   renderers={rcount} (enabled={renabled})  worldBoundsSize=({bsize.x:F2},{bsize.y:F2},{bsize.z:F2})");
 		}
 		Debug.Log(sb.ToString());
 	}
@@ -580,6 +587,106 @@ public static class CodexF34Diag
 		if (imp.importLights) { imp.importLights = false; changed = true; }
 		if (imp.importCameras) { imp.importCameras = false; changed = true; }
 		if (changed) imp.SaveAndReimport();
+	}
+
+	[MenuItem("Tools/Codex/F34/Place Meat Packs On F4")]
+	public static void PlaceMeatPacks()
+	{
+		StripImportLightsCameras("Models/meat_pack");
+		// Force a fresh reimport of the pickup-meat asset.
+		AssetDatabase.ImportAsset("Assets/Resources/Models/meat_pack.glb", ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+
+		// Delete ALL meat pickers (our packs + the old empty-mesh MeatPickup_F4_* prefab instances).
+		foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+		{
+			if (t == null) continue;
+			if (t.name.StartsWith("MeatPack_F4", System.StringComparison.OrdinalIgnoreCase)
+				|| t.name.StartsWith("MeatPickup_F4", System.StringComparison.OrdinalIgnoreCase))
+				Object.DestroyImmediate(t.gameObject);
+		}
+
+		// Pickup packs use the DEDICATED pickup-meat model (meat_pack.glb), NOT the big in-bowl Meat.glb.
+		var meatModel = Resources.Load<GameObject>("Models/meat_pack");
+
+		var lift4 = GameObject.Find("lift_model (4)");
+		Vector3 baseP = lift4 != null ? lift4.transform.position : new Vector3(0f, 0.06f, 0f);
+
+		// A few scattered spots around the F4 hallway near the lift. Drag them wherever you like.
+		Vector2[] offs = { new Vector2(3f, -2f), new Vector2(5f, 1.5f), new Vector2(2f, 3f), new Vector2(6.5f, -3f) };
+		int placed = 0;
+
+		foreach (var o in offs)
+		{
+			GameObject go;
+			if (meatModel != null) go = (GameObject)PrefabUtility.InstantiatePrefab(meatModel);
+			else { go = GameObject.CreatePrimitive(PrimitiveType.Sphere); go.transform.localScale = Vector3.one * 0.2f; var r = go.GetComponent<Renderer>(); if (r != null) r.material.color = new Color(0.55f, 0.18f, 0.18f); }
+
+			go.name = $"MeatPack_F4_{placed + 1}";
+			ResizeToMax(go, 0.25f);
+
+			Vector3 pos = new Vector3(baseP.x + o.x, baseP.y + 2f, baseP.z + o.y);
+			if (Physics.Raycast(pos, Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore))
+				pos = hit.point + Vector3.up * 0.08f;
+			else pos.y = baseP.y + 0.1f;
+			go.transform.position = pos;
+			go.layer = 0;
+
+			foreach (var l in go.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
+			foreach (var c in go.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
+
+			// INTERACT HIT-ZONE: the pack is scaled down (~0.135), so a local-size collider would be
+			// a tiny ~0.04m speck the interact ray can't hit -> no "pick up" prompt. Size the box so
+			// its WORLD size is ~0.5m and center it on the actual mesh, then make it a trigger so it
+			// doesn't physically block the player.
+			foreach (var oldCol in go.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(oldCol);
+			var bc = go.AddComponent<BoxCollider>();
+			bc.isTrigger = true;
+			float ls = Mathf.Max(0.0001f, go.transform.lossyScale.x);
+			var rends2 = go.GetComponentsInChildren<Renderer>(true);
+			if (rends2.Length > 0)
+			{
+				Bounds wb = rends2[0].bounds;
+				for (int ri = 1; ri < rends2.Length; ri++) wb.Encapsulate(rends2[ri].bounds);
+				bc.center = go.transform.InverseTransformPoint(wb.center);
+			}
+			bc.size = Vector3.one * (0.5f / ls); // ~0.5m world hit-zone, easy to target
+
+			var pickup = go.GetComponent<CodexPropPickup>();
+			if (pickup == null) pickup = go.AddComponent<CodexPropPickup>();
+			pickup.kind = CodexPropPickup.PickupKind.Meat;
+
+			// MATERIAL SAFETY NET — if the GLB imported with no/broken material, the mesh renders
+			// invisible. Force a visible URP material so the pack is always seen. Log what we found.
+			string matInfo = "none";
+			foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+			{
+				var mats = r.sharedMaterials;
+				bool bad = mats == null || mats.Length == 0;
+				if (!bad)
+					foreach (var m in mats)
+						if (m == null || m.shader == null || m.shader.name.Contains("InternalError") || m.shader.name.Contains("Hidden"))
+							bad = true;
+				matInfo = bad ? "MISSING->replaced" : (mats[0] != null ? mats[0].shader.name : "null");
+				if (bad)
+				{
+					var lit = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+					lit.color = new Color(0.6f, 0.15f, 0.12f); // raw-meat red
+					var arr = new Material[Mathf.Max(1, mats != null ? mats.Length : 1)];
+					for (int mi = 0; mi < arr.Length; mi++) arr[mi] = lit;
+					r.sharedMaterials = arr;
+				}
+			}
+			Debug.Log($"[F34Diag]   MeatPack_F4_{placed + 1} at {go.transform.position} material={matInfo}");
+
+			placed++;
+		}
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Placed {placed} meat packs on F4 (scene '{scene.name}'). Pick them up (E) and feed the bowl. Scene SAVED.");
 	}
 
 	[MenuItem("Tools/Codex/F34/Place Feeding Bowl On F4")]
@@ -626,29 +733,48 @@ public static class CodexF34Diag
 		foreach (var l in bowl.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
 		foreach (var c in bowl.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
 
-		if (bowl.GetComponentInChildren<Collider>(true) == null)
+		// INTERACT HIT-ZONE: the bowl is scaled to ~0.24, so a local-size collider becomes a tiny
+		// ~0.12m speck the interact ray can't hit -> no "feed" prompt. Build a trigger box sized in
+		// WORLD space (~0.7m wide, 0.6m tall) centered on the mesh so it's easy to walk up and feed.
+		foreach (var oldCol in bowl.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(oldCol);
 		{
 			var bc = bowl.AddComponent<BoxCollider>();
-			bc.size = new Vector3(0.5f, 0.3f, 0.5f);
-			bc.center = new Vector3(0f, 0.15f, 0f);
+			bc.isTrigger = true;
+			float ls = Mathf.Max(0.0001f, bowl.transform.lossyScale.x);
+			var brends = bowl.GetComponentsInChildren<Renderer>(true);
+			Vector3 worldCenter = bowl.transform.position;
+			if (brends.Length > 0)
+			{
+				Bounds wb = brends[0].bounds;
+				for (int ri = 1; ri < brends.Length; ri++) wb.Encapsulate(brends[ri].bounds);
+				worldCenter = wb.center;
+			}
+			bc.center = bowl.transform.InverseTransformPoint(worldCenter) + new Vector3(0f, 0.2f / ls, 0f);
+			bc.size = new Vector3(0.7f / ls, 0.6f / ls, 0.7f / ls);
 		}
 
 		var feeder = bowl.GetComponent<CodexFeedingBowl>();
 		if (feeder == null) feeder = bowl.AddComponent<CodexFeedingBowl>();
 
 		// --- Meat in bowl (the "fed" visual) ---
-		var meatModel = Resources.Load<GameObject>("Models/Meat") ?? Resources.Load<GameObject>("Models/meat");
+		// This is the dedicated BOWL meat (Meat.glb, imported with the bowl) — NOT the pickup meat
+		// (meat_pack.glb). Sized in WORLD space AFTER parenting (sizing before parenting under the
+		// 0.24-scaled bowl shrank it to ~0.04m = invisible).
+		var meatModel = Resources.Load<GameObject>("Models/Meat");
 		if (meatModel != null)
 		{
 			var meat = (GameObject)PrefabUtility.InstantiatePrefab(meatModel);
 			meat.name = "MeatInBowl";
-			ResizeToMax(meat, MeatTargetSize);
-			meat.transform.SetParent(bowl.transform, false);
-			meat.transform.localPosition = new Vector3(0f, 0.12f, 0f); // sit it just inside the bowl
+			meat.transform.SetParent(bowl.transform, true);   // keep world; size + place in world space
+			ResizeToMax(meat, 0.16f);                          // ~0.16m world — clearly visible in the bowl
+			meat.transform.position = bowl.transform.position + Vector3.up * 0.08f; // sit it in the bowl
+			meat.transform.rotation = Quaternion.identity;
 			foreach (var l in meat.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
 			foreach (var c in meat.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
 			foreach (var col in meat.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(col);
-			meat.SetActive(false);
+			// Leave ACTIVE in the editor so you can see + position it by hand. CodexFeedingBowl.Awake
+			// hides it at runtime — it only reappears when the bowl is actually fed.
+			meat.SetActive(true);
 
 			// Wire it into CodexFeedingBowl.meatInBowlVisual (private SerializeField).
 			var so = new SerializedObject(feeder);

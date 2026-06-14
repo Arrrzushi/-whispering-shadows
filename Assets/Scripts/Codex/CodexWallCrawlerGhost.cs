@@ -116,6 +116,8 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	private Vector3 stuckCheckPos;
 	private float stuckTimer;
 	private CodexFeedingBowl luredBowl;
+	private int lurePhase;            // 0 = crawl down wall, 1 = walk to bowl, 2 = eat
+	private float lureDescendTimer;
 
 	private AudioSource srcSkitter, srcEat, srcOneShot;
 	private readonly RaycastHit[] castBuf = new RaycastHit[16];
@@ -543,7 +545,9 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	{
 		luredBowl = bowl;
 		state = State.LuredToBowl;
-		SetAgent(true);
+		lurePhase = 0;             // crawl DOWN the wall first (visible descent)
+		lureDescendTimer = 3.5f;   // fallback: if it can't crawl down (e.g. on the ceiling), drop after this
+		SetAgent(false);           // descent is transform-driven on the wall
 		PlayOneShot(hissClip, 0.6f);
 	}
 
@@ -558,12 +562,26 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			return;
 		}
 
+		// PHASE 0 — crawl straight down the wall to the floor (not a teleport).
+		if (lurePhase == 0)
+		{
+			lureDescendTimer -= dt;
+			if (transform.position.y <= f4FloorY + 0.5f || lureDescendTimer <= 0f)
+			{
+				lurePhase = 1;
+				SetAgent(true); // now on the floor — switch to NavMesh to walk to the bowl
+				return;
+			}
+			DescendWallStep(dt);
+			return;
+		}
+
 		Vector3 target = luredBowl.EatPoint;
 		float d = Vector3.Distance(transform.position, target);
 
-		if (d > 1.6f)
+		// PHASE 1 — walk across the floor to the bowl.
+		if (lurePhase == 1)
 		{
-			// Travel to the bowl on the NavMesh.
 			if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
 			{
 				agent.isStopped = false;
@@ -574,17 +592,38 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			}
 			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
 			if (srcEat != null) srcEat.volume = Mathf.Lerp(srcEat.volume, 0f, dt * 3f);
+			if (d <= 1.7f) lurePhase = 2;
+			return;
 		}
-		else
+
+		// PHASE 2 — at the bowl: stop, start the bowl's eating timer, and play the eating animation.
+		// (No touch-kill anywhere in the lure states, so the spider never attacks while distracted.)
+		luredBowl.NotifyEating();
+		if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = true;
+		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, true);
+		if (srcEat != null) { srcEat.volume = 0.85f; if (srcEat.clip != null && !srcEat.isPlaying) srcEat.Play(); }
+		Vector3 fb = target - transform.position; fb.y = 0f;
+		if (fb.sqrMagnitude > 0.01f)
+			transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fb.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+	}
+
+	/// <summary>One frame of crawling straight down the current wall (stays glued via the down-cast).</summary>
+	private void DescendWallStep(float dt)
+	{
+		float probeLen = bodyExtent + glueExtra * 2f + hoverDistance;
+		Vector3 probeStart = transform.position + surfaceNormal * (bodyExtent + glueExtra);
+		if (CastWall(probeStart, -surfaceNormal, probeLen, out var downHit))
 		{
-			// At the bowl — feast.
-			if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = true;
-			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, true);
-			if (srcEat != null) { srcEat.volume = 0.85f; if (srcEat.clip != null && !srcEat.isPlaying) srcEat.Play(); }
-			Vector3 f = target - transform.position; f.y = 0f;
-			if (f.sqrMagnitude > 0.01f)
-				transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(f.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+			transform.position = downHit.point + downHit.normal * hoverDistance;
+			surfaceNormal = Vector3.Slerp(surfaceNormal, downHit.normal, Mathf.Clamp01(dt * 10f));
 		}
+		// Travel direction = world-down projected onto the wall plane.
+		Vector3 t = Vector3.ProjectOnPlane(Vector3.down, surfaceNormal);
+		if (t.sqrMagnitude < 0.0001f) t = Vector3.ProjectOnPlane(transform.forward, surfaceNormal); // ceiling fallback
+		crawlTangent = t.sqrMagnitude > 0.0001f ? t.normalized : crawlTangent;
+		transform.position += crawlTangent * crawlSpeed * dt;
+		OrientToSurface(dt);
+		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
 	}
 
 	private void OpenNearbyDoors()
