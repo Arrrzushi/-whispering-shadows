@@ -15,7 +15,7 @@ using UnityEngine.AI; // only to DISABLE any NavMeshAgent — this ghost never u
 [DisallowMultipleComponent]
 public class CodexWallCrawlerGhost : MonoBehaviour
 {
-	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase }
+	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase, LuredToBowl }
 
 	[Header("Crawl")]
 	[SerializeField] private float crawlSpeed = 1.4f;
