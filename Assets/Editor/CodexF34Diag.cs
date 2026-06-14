@@ -1,5 +1,6 @@
 using System.Text;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -791,6 +792,387 @@ public static class CodexF34Diag
 			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
 
 		Debug.Log($"[F34Diag] Feeding bowl ({(real ? "REAL model" : "placeholder")}) placed at {pos}, sized to ~{BowlTargetSize}m, meat-in-bowl wired. Drag to your corner. Bring meat + press E (3s) -> spider lured 15s. Scene SAVED.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Spider: Wire Crossbow Takedown (dead anim)")]
+	public static void WireCrossbowTakedown()
+	{
+		const string deadFbx = "Assets/Resources/Models/spider_ded.fbx";
+
+		// Import the death clip as Humanoid (own avatar) so it retargets onto the spider, and DON'T
+		// loop it (play once + hold the dead pose for the 30s downed window).
+		var imp = AssetImporter.GetAtPath(deadFbx) as ModelImporter;
+		if (imp != null)
+		{
+			imp.animationType = ModelImporterAnimationType.Human;
+			imp.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+			imp.SaveAndReimport();
+			var clips = imp.defaultClipAnimations;
+			if (clips != null && clips.Length > 0) { for (int i = 0; i < clips.Length; i++) clips[i].loopTime = false; imp.clipAnimations = clips; imp.SaveAndReimport(); }
+		}
+		AnimationClip dead = null;
+		foreach (var a in AssetDatabase.LoadAllAssetsAtPath(deadFbx)) if (a is AnimationClip c && !c.name.StartsWith("__preview")) { dead = c; break; }
+		if (dead == null) { Debug.LogError("[F34Diag] No AnimationClip in spider_ded.fbx."); return; }
+
+		var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>("Assets/Prefabs/F34/SpiderChar.controller");
+		if (ctrl == null) { Debug.LogError("[F34Diag] SpiderChar.controller not found — run 'Restore My Character' first."); return; }
+
+		bool hasDead = false;
+		foreach (var p in ctrl.parameters) if (p.name == "Dead") hasDead = true;
+		if (!hasDead) ctrl.AddParameter("Dead", AnimatorControllerParameterType.Bool);
+
+		var sm = ctrl.layers[0].stateMachine;
+		AnimatorState crawl = null, deadState = null;
+		foreach (var s in sm.states) { if (s.state.name == "Crawl") crawl = s.state; if (s.state.name == "Dead") deadState = s.state; }
+		if (deadState == null) deadState = sm.AddState("Dead");
+		deadState.motion = dead;
+		deadState.speedParameterActive = false;
+
+		// Rebuild the two transitions cleanly (remove any old ones first to avoid duplicates).
+		if (crawl != null)
+		{
+			for (int i = crawl.transitions.Length - 1; i >= 0; i--)
+				if (crawl.transitions[i].destinationState == deadState) crawl.RemoveTransition(crawl.transitions[i]);
+			var toDead = crawl.AddTransition(deadState);
+			toDead.hasExitTime = false; toDead.duration = 0.05f;
+			toDead.AddCondition(AnimatorConditionMode.If, 0f, "Dead");
+		}
+		for (int i = deadState.transitions.Length - 1; i >= 0; i--)
+			deadState.RemoveTransition(deadState.transitions[i]);
+		if (crawl != null)
+		{
+			var toCrawl = deadState.AddTransition(crawl);
+			toCrawl.hasExitTime = false; toCrawl.duration = 0.15f;
+			toCrawl.AddCondition(AnimatorConditionMode.IfNot, 0f, "Dead");
+		}
+
+		EditorUtility.SetDirty(ctrl);
+		AssetDatabase.SaveAssets();
+		Debug.Log($"[F34Diag] Crossbow takedown wired: 'Dead' state ('{dead.name}') + Dead bool on SpiderChar.controller. Bolt -> spider drops + plays dead for 30s.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Spider: Restore My Character + New Crawl (Humanoid)")]
+	public static void RestoreCharacterWithNewCrawl()
+	{
+		const string charFbx = "Assets/Resources/Models/Spider_Crawl.fbx";   // the user's original character
+		const string animFbx = "Assets/Resources/Models/spider_crawling.fbx"; // the new Mixamo crawl
+
+		var model = AssetDatabase.LoadAssetAtPath<GameObject>(charFbx);
+		if (model == null) { Debug.LogError("[F34Diag] Spider_Crawl.fbx (your character) not found."); return; }
+
+		// 1) Make the CHARACTER a Humanoid so any Mixamo humanoid clip can retarget onto it.
+		var impChar = AssetImporter.GetAtPath(charFbx) as ModelImporter;
+		if (impChar != null)
+		{
+			impChar.animationType = ModelImporterAnimationType.Human;
+			impChar.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+			impChar.SaveAndReimport();
+		}
+		Avatar charAvatar = null;
+		foreach (var a in AssetDatabase.LoadAllAssetsAtPath(charFbx)) if (a is Avatar av) { charAvatar = av; break; }
+
+		// 2) Make the NEW CRAWL clip Humanoid with its OWN avatar (CopyFromOther dropped the clip).
+		//    Humanoid clips retarget onto ANY humanoid Animator, so this plays on the character.
+		AnimationClip clip = null;
+		var impAnim = AssetImporter.GetAtPath(animFbx) as ModelImporter;
+		if (impAnim != null)
+		{
+			impAnim.animationType = ModelImporterAnimationType.Human;
+			impAnim.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+			impAnim.SaveAndReimport(); // pass 1: build its own humanoid avatar + clip
+			// pass 2: loop the freshly-imported humanoid clip
+			var clips = impAnim.defaultClipAnimations;
+			if (clips != null && clips.Length > 0)
+			{
+				for (int i = 0; i < clips.Length; i++) clips[i].loopTime = true;
+				impAnim.clipAnimations = clips;
+				impAnim.SaveAndReimport();
+			}
+		}
+		foreach (var a in AssetDatabase.LoadAllAssetsAtPath(animFbx)) if (a is AnimationClip c && !c.name.StartsWith("__preview")) { clip = c; break; }
+
+		bool humanoidOK = charAvatar != null && clip != null;
+		if (!humanoidOK)
+		{
+			// Fallback: use the character's OWN original Crawl clip so it at least animates.
+			foreach (var a in AssetDatabase.LoadAllAssetsAtPath(charFbx)) if (a is AnimationClip c && !c.name.StartsWith("__preview")) { clip = c; break; }
+			Debug.LogWarning("[F34Diag] Humanoid retarget unavailable — falling back to the character's original Crawl clip.");
+		}
+
+		// 3) Controller: Crawl state, speed-driven (walks while moving, pauses at the bowl).
+		const string ctrlPath = "Assets/Prefabs/F34/SpiderChar.controller";
+		AssetDatabase.DeleteAsset(ctrlPath);
+		var ctrl = AnimatorController.CreateAnimatorControllerAtPath(ctrlPath);
+		ctrl.AddParameter("Speed", AnimatorControllerParameterType.Float);
+		ctrl.AddParameter("Eating", AnimatorControllerParameterType.Bool);
+		var sm = ctrl.layers[0].stateMachine;
+		var crawl = sm.AddState("Crawl");
+		crawl.motion = clip;
+		crawl.speedParameterActive = true;
+		crawl.speedParameter = "Speed";
+		sm.defaultState = crawl;
+
+		// 4) Replace whatever spider is in the scene now (wolf or otherwise), reusing its transform.
+		GameObject old = GameObject.Find("F34_Entities/HorrorSpider_F4");
+		if (old == null)
+			foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+				if (t != null && t.name.IndexOf("HorrorSpider", System.StringComparison.OrdinalIgnoreCase) >= 0) { old = t.gameObject; break; }
+		Vector3 pos = old != null ? old.transform.position : new Vector3(-9.4f, 0.02f, -10.9f);
+		Quaternion rot = old != null ? old.transform.rotation : Quaternion.identity;
+		Transform parent = old != null ? old.transform.parent : null;
+		if (old != null) Object.DestroyImmediate(old);
+
+		// 5) Build from the HorrorSpider PREFAB (keeps the textured materials + the spider-profile
+		//    collider the wall-crawler was tuned for). Falls back to the raw FBX only if missing.
+		var spawnSource = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/F34/HorrorSpider.prefab") ?? model;
+		var go = (GameObject)PrefabUtility.InstantiatePrefab(spawnSource);
+		if (PrefabUtility.IsPartOfAnyPrefab(go))
+			PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+		go.name = "HorrorSpider_F4";
+		if (parent != null) go.transform.SetParent(parent, true);
+		go.transform.position = pos;
+		go.transform.rotation = rot;
+		go.layer = 0;
+		foreach (var l in go.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
+		foreach (var c in go.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
+
+		// Drop any legacy floor-spider brain so it can't fight the wall-crawler.
+		var legacy = go.GetComponent<CodexSpiderGhost>();
+		if (legacy != null) Object.DestroyImmediate(legacy);
+
+		var anim = go.GetComponentInChildren<Animator>();
+		if (anim == null) anim = go.AddComponent<Animator>();
+		if (humanoidOK) anim.avatar = charAvatar;
+		anim.runtimeAnimatorController = ctrl;
+		anim.applyRootMotion = false;
+
+		var agent = go.GetComponent<NavMeshAgent>();
+		if (agent == null) agent = go.AddComponent<NavMeshAgent>();
+		agent.obstacleAvoidanceType = ObstacleAvoidanceType.NoObstacleAvoidance; agent.autoBraking = false;
+
+		var rb = go.GetComponent<Rigidbody>();
+		if (rb == null) rb = go.AddComponent<Rigidbody>();
+		rb.isKinematic = true; rb.useGravity = false;
+
+		// Keep the prefab's spider-profile capsule (radius 0.45 / height 0.8 / center y 0.4) — that's
+		// the bodyExtent the wall-crawler hover/probes are tuned for. Only add one if entirely missing.
+		var cap = go.GetComponent<CapsuleCollider>();
+		if (cap == null)
+		{
+			cap = go.AddComponent<CapsuleCollider>();
+			cap.radius = 0.45f; cap.height = 0.8f; cap.center = new Vector3(0f, 0.4f, 0f);
+		}
+
+		if (go.GetComponent<CodexWallCrawlerGhost>() == null) go.AddComponent<CodexWallCrawlerGhost>();
+
+		Selection.activeGameObject = go;
+		EditorGUIUtility.PingObject(go);
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path)) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Restored YOUR character (Spider_Crawl) at {pos}. Animation='{(clip != null ? clip.name : "<none>")}' humanoidRetarget={humanoidOK}. Scene SAVED.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Spider: Rebuild From Wolf Spider Model")]
+	public static void RebuildSpiderFromWolf()
+	{
+		const string glb = "Assets/Resources/Models/wolf_spider.glb";
+		var model = AssetDatabase.LoadAssetAtPath<GameObject>(glb);
+		if (model == null) { Debug.LogError("[F34Diag] wolf_spider.glb not found at " + glb); return; }
+
+		// 1) Pick a crawl/walk clip authored for THIS spider's own rig (guaranteed to play).
+		AnimationClip walk = null;
+		foreach (var a in AssetDatabase.LoadAllAssetsAtPath(glb))
+			if (a is AnimationClip c && !c.name.StartsWith("__preview")
+				&& c.name.IndexOf("walking", System.StringComparison.OrdinalIgnoreCase) >= 0
+				&& c.name.IndexOf("backword", System.StringComparison.OrdinalIgnoreCase) < 0
+				&& c.name.IndexOf("fast", System.StringComparison.OrdinalIgnoreCase) < 0)
+			{ walk = c; break; }
+		if (walk == null)
+			foreach (var a in AssetDatabase.LoadAllAssetsAtPath(glb))
+				if (a is AnimationClip c && !c.name.StartsWith("__preview")) { walk = c; break; }
+		if (walk == null) { Debug.LogError("[F34Diag] No AnimationClip in wolf_spider.glb."); return; }
+
+		// 2) Looped editable copy (GLB clips don't loop by default).
+		const string loopPath = "Assets/Prefabs/F34/WolfSpiderWalk_loop.anim";
+		AssetDatabase.DeleteAsset(loopPath);
+		var loop = Object.Instantiate(walk);
+		var setS = AnimationUtility.GetAnimationClipSettings(loop);
+		setS.loopTime = true;
+		AnimationUtility.SetAnimationClipSettings(loop, setS);
+		AssetDatabase.CreateAsset(loop, loopPath);
+
+		// 3) Controller: single Crawl state, playback speed driven by the "Speed" float
+		//    (so it walks when moving and FREEZES = pauses at the bowl when Speed hits 0).
+		const string ctrlPath = "Assets/Prefabs/F34/WolfSpider.controller";
+		AssetDatabase.DeleteAsset(ctrlPath);
+		var ctrl = AnimatorController.CreateAnimatorControllerAtPath(ctrlPath);
+		ctrl.AddParameter("Speed", AnimatorControllerParameterType.Float);
+		ctrl.AddParameter("Eating", AnimatorControllerParameterType.Bool);
+		var sm = ctrl.layers[0].stateMachine;
+		var crawl = sm.AddState("Crawl");
+		crawl.motion = loop;
+		crawl.speedParameterActive = true;
+		crawl.speedParameter = "Speed";
+		sm.defaultState = crawl;
+
+		// 4) Where is the current spider? Reuse its transform + parent.
+		GameObject old = GameObject.Find("F34_Entities/HorrorSpider_F4");
+		if (old == null)
+			foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+				if (t != null && t.name.IndexOf("HorrorSpider", System.StringComparison.OrdinalIgnoreCase) >= 0) { old = t.gameObject; break; }
+		Vector3 pos = old != null ? old.transform.position : new Vector3(-30f, 0.06f, 2.5f);
+		Quaternion rot = old != null ? old.transform.rotation : Quaternion.identity;
+		Transform parent = old != null ? old.transform.parent : null;
+		if (old != null) Object.DestroyImmediate(old);
+
+		// 5) Build the new spider from the rigged model.
+		var go = (GameObject)PrefabUtility.InstantiatePrefab(model);
+		if (PrefabUtility.IsPartOfAnyPrefab(go))
+			PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+		go.name = "HorrorSpider_F4";
+		if (parent != null) go.transform.SetParent(parent, true);
+		go.transform.position = pos;
+		go.transform.rotation = rot;
+		go.layer = 0;
+		foreach (var l in go.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
+		foreach (var c in go.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
+
+		ResizeToMax(go, 1.0f); // ~1m spider; tune by hand after
+
+		var anim = go.GetComponentInChildren<Animator>();
+		if (anim == null) anim = go.AddComponent<Animator>();
+		anim.runtimeAnimatorController = ctrl;
+		anim.applyRootMotion = false;
+
+		var agent = go.GetComponent<NavMeshAgent>();
+		if (agent == null) agent = go.AddComponent<NavMeshAgent>();
+		agent.radius = 0.4f; agent.height = 0.8f; agent.baseOffset = 0f;
+		agent.obstacleAvoidanceType = ObstacleAvoidanceType.NoObstacleAvoidance; agent.autoBraking = false;
+
+		var rb = go.GetComponent<Rigidbody>();
+		if (rb == null) rb = go.AddComponent<Rigidbody>();
+		rb.isKinematic = true; rb.useGravity = false;
+
+		// Capsule sized so CodexWallCrawlerGhost derives a sane bodyExtent.
+		var cap = go.GetComponent<CapsuleCollider>();
+		if (cap == null) cap = go.AddComponent<CapsuleCollider>();
+		cap.radius = 0.45f; cap.height = 0.8f; cap.center = new Vector3(0f, 0.35f, 0f);
+
+		if (go.GetComponent<CodexWallCrawlerGhost>() == null) go.AddComponent<CodexWallCrawlerGhost>();
+
+		Selection.activeGameObject = go;
+		EditorGUIUtility.PingObject(go);
+
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path))
+			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+
+		Debug.Log($"[F34Diag] Rebuilt HorrorSpider_F4 from wolf_spider.glb at {pos}, anim='{walk.name}' (looped), wall-crawler attached. Scene SAVED.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Diag: Inspect Spider Models + Anims")]
+	public static void InspectSpiderModels()
+	{
+		string[] paths = {
+			"Assets/Resources/Models/wolf_spider.glb",
+			"Assets/Resources/Models/spider_crawling.fbx",
+			"Assets/Resources/Models/Spider_Crawl.fbx",
+		};
+		var sb = new StringBuilder();
+		sb.AppendLine("=== Spider model + animation inspection ===");
+		foreach (var p in paths)
+		{
+			sb.AppendLine($"\n--- {p} ---");
+			var imp = AssetImporter.GetAtPath(p) as ModelImporter;
+			if (imp == null) { sb.AppendLine("   (not found / not a ModelImporter — may be a ScriptedImporter GLB)"); }
+			else sb.AppendLine($"   animationType={imp.animationType}  importAnimation={imp.importAnimation}");
+
+			var assets = AssetDatabase.LoadAllAssetsAtPath(p);
+			int clips = 0, meshes = 0; bool hasAvatar = false;
+			var clipNames = new System.Collections.Generic.List<string>();
+			foreach (var a in assets)
+			{
+				if (a is AnimationClip c && !c.name.StartsWith("__preview")) { clips++; clipNames.Add(c.name); }
+				else if (a is Mesh) meshes++;
+				else if (a is Avatar) hasAvatar = true;
+			}
+			sb.AppendLine($"   meshes={meshes}  avatar={hasAvatar}  animationClips={clips}: {string.Join(", ", clipNames)}");
+
+			// Report the skeleton root bone names (first few) to compare rigs.
+			var go = AssetDatabase.LoadAssetAtPath<GameObject>(p);
+			if (go != null)
+			{
+				var names = new System.Collections.Generic.List<string>();
+				foreach (var t in go.GetComponentsInChildren<Transform>(true)) { names.Add(t.name); if (names.Count >= 8) break; }
+				sb.AppendLine($"   first transforms: {string.Join(" / ", names)}");
+				var skin = go.GetComponentInChildren<SkinnedMeshRenderer>(true);
+				sb.AppendLine($"   hasSkinnedMesh={skin != null}");
+			}
+		}
+		Debug.Log(sb.ToString());
+	}
+
+	[MenuItem("Tools/Codex/F34/Spider: Restore Original Crawl Animation")]
+	public static void RestoreOriginalSpiderCrawlAnim()
+	{
+		const string fbx = "Assets/Resources/Models/Spider_Crawl.fbx";
+		AnimationClip clip = null;
+		foreach (var a in AssetDatabase.LoadAllAssetsAtPath(fbx))
+			if (a is AnimationClip c && !c.name.StartsWith("__preview")) { clip = c; break; }
+		if (clip == null) { Debug.LogError("[F34Diag] No AnimationClip in Spider_Crawl.fbx — can't restore."); return; }
+
+		var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>("Assets/Prefabs/F34/SpiderCrawl.controller");
+		if (ctrl == null) { Debug.LogError("[F34Diag] SpiderCrawl.controller not found."); return; }
+		int set = 0;
+		foreach (var layer in ctrl.layers)
+			foreach (var st in layer.stateMachine.states)
+				if (st.state.name == "Crawl" || st.state.name == "Eating") { st.state.motion = clip; set++; }
+		EditorUtility.SetDirty(ctrl);
+		AssetDatabase.SaveAssets();
+		Debug.Log($"[F34Diag] Restored ORIGINAL crawl clip '{clip.name}' from Spider_Crawl.fbx on {set} state(s). Spider should animate again.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Spider: Use New Crawl Animation")]
+	public static void UseNewSpiderCrawlAnim()
+	{
+		const string fbx = "Assets/Resources/Models/spider_crawling.fbx";
+
+		// Configure the import: Generic rig + loop the crawl clip.
+		var imp = AssetImporter.GetAtPath(fbx) as ModelImporter;
+		if (imp == null) { Debug.LogError("[F34Diag] spider_crawling.fbx not found / not a model at " + fbx); return; }
+		imp.animationType = ModelImporterAnimationType.Generic;
+		imp.importLights = false;
+		imp.importCameras = false;
+		var clips = imp.defaultClipAnimations;
+		if (clips != null && clips.Length > 0)
+		{
+			for (int i = 0; i < clips.Length; i++) clips[i].loopTime = true;
+			imp.clipAnimations = clips;
+		}
+		imp.SaveAndReimport();
+
+		// Find the crawl AnimationClip in the FBX.
+		AnimationClip clip = null;
+		foreach (var a in AssetDatabase.LoadAllAssetsAtPath(fbx))
+			if (a is AnimationClip c && !c.name.StartsWith("__preview"))
+			{ clip = c; break; }
+		if (clip == null) { Debug.LogError("[F34Diag] No AnimationClip inside spider_crawling.fbx."); return; }
+
+		// Assign it to the Crawl (and Eating) states of the spider controller.
+		var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>("Assets/Prefabs/F34/SpiderCrawl.controller");
+		if (ctrl == null) { Debug.LogError("[F34Diag] SpiderCrawl.controller not found."); return; }
+		int set = 0;
+		foreach (var layer in ctrl.layers)
+			foreach (var st in layer.stateMachine.states)
+				if (st.state.name == "Crawl" || st.state.name == "Eating")
+				{ st.state.motion = clip; set++; }
+		EditorUtility.SetDirty(ctrl);
+		AssetDatabase.SaveAssets();
+
+		Debug.Log($"[F34Diag] Spider crawl animation set to '{clip.name}' on {set} state(s) of SpiderCrawl.controller. Eat = pause (spider stops at the bowl).");
 	}
 
 	[MenuItem("Tools/Codex/F34/Spider: Swap To Wall-Crawler AI")]

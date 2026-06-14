@@ -15,7 +15,7 @@ using UnityEngine.AI; // only to DISABLE any NavMeshAgent — this ghost never u
 [DisallowMultipleComponent]
 public class CodexWallCrawlerGhost : MonoBehaviour
 {
-	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase, LuredToBowl }
+	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase, LuredToBowl, Downed }
 
 	[Header("Crawl")]
 	[SerializeField] private float crawlSpeed = 1.4f;
@@ -86,6 +86,12 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	[Header("Animator")]
 	[SerializeField] private string speedParam = "Speed";
 	[SerializeField] private string eatBool = "Eating";
+	[SerializeField] private string deadBool = "Dead";
+
+	[Header("Crossbow takedown")]
+	[Tooltip("Seconds the spider stays downed (dead animation) after a crossbow bolt before reviving.")]
+	[SerializeField] private float downedSeconds = 30f;
+	private float downedTimer;
 
 	[Header("Audio (Resources)")]
 	[SerializeField] private string skitterLoop = "Audio/Scares/spider_skitter_loop";
@@ -118,6 +124,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	private CodexFeedingBowl luredBowl;
 	private int lurePhase;            // 0 = crawl down wall, 1 = walk to bowl, 2 = eat
 	private float lureDescendTimer;
+	private float lureLastY, lureProgressTimer;
 
 	private AudioSource srcSkitter, srcEat, srcOneShot;
 	private readonly RaycastHit[] castBuf = new RaycastHit[16];
@@ -210,26 +217,30 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		if (cooldownTimer > 0f) cooldownTimer -= dt;
 		if (wrapDebounce > 0f) wrapDebounce -= dt;
 
-		// TOP PRIORITY: a fed feeding bowl lures the spider from anywhere — it abandons the chase,
-		// goes to the bowl, and eats for the bowl's lure window. Overrides everything except a kill.
-		var bowl = CodexFeedingBowl.Active;
-		if (bowl != null && bowl.IsLuring)
+		// While DOWNED (crossbow takedown) the spider does nothing else — no lure, no chase, no kill.
+		if (state != State.Downed)
 		{
-			if (state != State.LuredToBowl) EnterLure(bowl);
-		}
-		else if (state == State.LuredToBowl)
-		{
-			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
-			if (srcEat != null) srcEat.Stop();
-			luredBowl = null;
-			EnterReturning();
-		}
+			// TOP PRIORITY: a fed feeding bowl lures the spider from anywhere — it abandons the chase,
+			// goes to the bowl, and eats for the bowl's lure window. Overrides everything except a kill.
+			var bowl = CodexFeedingBowl.Active;
+			if (bowl != null && bowl.IsLuring)
+			{
+				if (state != State.LuredToBowl) EnterLure(bowl);
+			}
+			else if (state == State.LuredToBowl)
+			{
+				if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+				if (srcEat != null) srcEat.Stop();
+				luredBowl = null;
+				EnterReturning();
+			}
 
-		// Thrown-meat bait override — but never during a kill lunge, an active eat, or a bowl lure.
-		if (state != State.Eating && state != State.Descending && state != State.LuredToBowl)
-		{
-			var bait = FindNearestBait();
-			if (bait != null) { targetBait = bait; EnterEating(); }
+			// Thrown-meat bait override — but never during a kill lunge, an active eat, or a bowl lure.
+			if (state != State.Eating && state != State.Descending && state != State.LuredToBowl)
+			{
+				var bait = FindNearestBait();
+				if (bait != null) { targetBait = bait; EnterEating(); }
+			}
 		}
 
 		// Anti-stuck: if a wall-state has barely moved for a while, it's pinned at an edge/corner.
@@ -263,6 +274,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			case State.Returning:   TickReturning(dt); break;
 			case State.GroundChase: TickGroundChase(dt); break;
 			case State.LuredToBowl: TickLure(dt); break;
+			case State.Downed:      TickDowned(dt); break;
 		}
 
 		EnforceBounds(); // anti-escape safety net — runs after all movement
@@ -548,6 +560,8 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		lurePhase = 0;             // crawl DOWN the wall first (visible descent)
 		lureDescendTimer = 3.5f;   // fallback: if it can't crawl down (e.g. on the ceiling), drop after this
 		SetAgent(false);           // descent is transform-driven on the wall
+		lureLastY = transform.position.y;
+		lureProgressTimer = 0f;
 		PlayOneShot(hissClip, 0.6f);
 	}
 
@@ -562,14 +576,29 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			return;
 		}
 
-		// PHASE 0 — crawl straight down the wall to the floor (not a teleport).
+		// PHASE 0 — crawl down to the floor. If it can't make downward progress (it's on the CEILING,
+		// where "down" isn't along the surface, or it's wedged), bail to the NavMesh which warps it
+		// down to the floor — so it never gets stuck eating up high.
 		if (lurePhase == 0)
 		{
 			lureDescendTimer -= dt;
-			if (transform.position.y <= f4FloorY + 0.5f || lureDescendTimer <= 0f)
+			lureProgressTimer += dt;
+			if (lureLastY - transform.position.y > 0.15f) { lureLastY = transform.position.y; lureProgressTimer = 0f; }
+			bool reachedFloor = transform.position.y <= f4FloorY + 0.5f;
+			bool notDescending = lureProgressTimer > 0.8f; // stuck / on a ceiling
+			if (reachedFloor || notDescending || lureDescendTimer <= 0f)
 			{
+				// GUARANTEE it lands on the floor: raycast straight down and place it on that surface,
+				// then hand off to the NavMesh. (Relying on the agent warp alone sometimes missed,
+				// leaving it eating up high — this makes coming down deterministic.)
+				if (CastWall(transform.position + Vector3.up * 0.5f, Vector3.down, 40f, out var floorHit))
+					transform.position = floorHit.point + Vector3.up * 0.05f;
+				surfaceNormal = Vector3.up;
+				Vector3 fwd = transform.forward; fwd.y = 0f;
+				if (fwd.sqrMagnitude > 0.01f)
+					transform.rotation = Quaternion.LookRotation(fwd.normalized, Vector3.up);
 				lurePhase = 1;
-				SetAgent(true); // now on the floor — switch to NavMesh to walk to the bowl
+				SetAgent(true);
 				return;
 			}
 			DescendWallStep(dt);
@@ -582,25 +611,31 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		// PHASE 1 — walk across the floor to the bowl.
 		if (lurePhase == 1)
 		{
-			if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+			if (agent != null && agent.isActiveAndEnabled)
 			{
-				agent.isStopped = false;
-				agent.SetDestination(target);
-				Vector3 v = agent.velocity; v.y = 0f;
-				if (v.sqrMagnitude > 0.04f)
-					transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(v.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+				if (!agent.isOnNavMesh) SetAgent(true); // retry the warp-to-floor if it missed
+				if (agent.isOnNavMesh)
+				{
+					agent.isStopped = false;
+					agent.SetDestination(target);
+					Vector3 v = agent.velocity; v.y = 0f;
+					if (v.sqrMagnitude > 0.04f)
+						transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(v.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+				}
 			}
 			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
 			if (srcEat != null) srcEat.volume = Mathf.Lerp(srcEat.volume, 0f, dt * 3f);
-			if (d <= 1.7f) lurePhase = 2;
+			// Only start eating once it's actually DOWN near the floor at the bowl (never eat up high).
+			if (d <= 1.7f && transform.position.y <= f4FloorY + 0.9f) lurePhase = 2;
 			return;
 		}
 
-		// PHASE 2 — at the bowl: stop, start the bowl's eating timer, and play the eating animation.
+		// PHASE 2 — at the bowl: STOP (pause) and start the eating timer. The spider just pauses by
+		// the bowl — no separate eat anim. Stopping drives Speed->0 so the crawl pose freezes (paused).
 		// (No touch-kill anywhere in the lure states, so the spider never attacks while distracted.)
 		luredBowl.NotifyEating();
 		if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh) agent.isStopped = true;
-		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, true);
+		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false); // stay in Crawl; pause via Speed 0
 		if (srcEat != null) { srcEat.volume = 0.85f; if (srcEat.clip != null && !srcEat.isPlaying) srcEat.Play(); }
 		Vector3 fb = target - transform.position; fb.y = 0f;
 		if (fb.sqrMagnitude > 0.01f)
@@ -769,7 +804,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		SetAgent(false);
 		state = State.Eating;
 		eatTimer = meatEatSeconds;
-		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, true);
+		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false); // pause via Speed 0, not a slow-crawl state
 		if (srcEat != null) { srcEat.volume = 0.85f; if (srcEat.clip != null && !srcEat.isPlaying) srcEat.Play(); }
 	}
 
@@ -805,17 +840,55 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	}
 
 	/// <summary>
-	/// Called by a crossbow arrow hit. The spider can't be KILLED by weapons (meat is the real
-	/// tool), but a bolt makes it recoil: it breaks off its current action, backs toward the
-	/// nearest wall, and won't lunge for a moment. Buys the player a beat.
+	/// Called by a crossbow bolt hit. The spider is taken DOWN: it drops to the floor, plays the
+	/// death animation, and lies there for downedSeconds — then revives and resumes hunting.
+	/// (Meat is still the longer/safer distraction; the crossbow is a quick temporary takedown.)
 	/// </summary>
-	public void Flinch()
+	public void HitByBolt()
 	{
-		if (handledKill) return;
-		cooldownTimer = Mathf.Max(cooldownTimer, 2.5f);
-		PlayOneShot(hissClip, 0.8f);
-		if (state == State.Descending || state == State.Crawling)
-			EnterReturning();
+		if (handledKill || state == State.Downed) return;
+		EnterDowned();
+	}
+
+	// Back-compat alias (older callers referenced Flinch).
+	public void Flinch() => HitByBolt();
+
+	private void EnterDowned()
+	{
+		state = State.Downed;
+		downedTimer = downedSeconds;
+		SetAgent(false);
+		if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+		if (anim != null && !string.IsNullOrEmpty(deadBool)) anim.SetBool(deadBool, true);
+		if (srcEat != null) srcEat.Stop();
+		if (srcSkitter != null) srcSkitter.volume = 0f;
+		PlayOneShot(hissClip, 1f);
+		luredBowl = null;
+		Debug.Log("[WallCrawler] Hit by bolt — downed for " + downedSeconds + "s.");
+	}
+
+	private void TickDowned(float dt)
+	{
+		downedTimer -= dt;
+
+		// Slump to the floor and lie there (upright-on-ground orientation).
+		Vector3 origin = transform.position + Vector3.up * 0.3f;
+		if (CastWall(origin, Vector3.down, 6f, out var floor))
+		{
+			Vector3 p = transform.position;
+			p.y = Mathf.MoveTowards(p.y, floor.point.y, 3f * dt);
+			transform.position = p;
+		}
+		Vector3 flatFwd = transform.forward; flatFwd.y = 0f;
+		if (flatFwd.sqrMagnitude < 0.01f) flatFwd = Vector3.forward;
+		transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(flatFwd.normalized, Vector3.up), dt * 4f);
+
+		if (downedTimer <= 0f)
+		{
+			if (anim != null && !string.IsNullOrEmpty(deadBool)) anim.SetBool(deadBool, false);
+			cooldownTimer = Mathf.Max(cooldownTimer, 1f); // brief grace before it can lunge again
+			EnterReturning(); // get back on a wall and resume hunting
+		}
 	}
 
 	// ───────────────────────── CONTAINMENT ─────────────────────────
