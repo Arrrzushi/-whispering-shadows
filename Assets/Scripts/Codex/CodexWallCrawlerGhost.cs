@@ -599,7 +599,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	// ───────────────────────── HELPERS ─────────────────────────
 
-	/// <summary>Raycast that rejects the player and the ghost's own colliders (both share layer 0). Returns nearest valid wall hit.</summary>
+	/// <summary>Raycast that rejects the player, the ghost's own colliders, AND doors. Returns nearest valid wall hit.</summary>
 	private bool CastWall(Vector3 origin, Vector3 dir, float dist, out RaycastHit best)
 	{
 		best = default;
@@ -614,9 +614,33 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			if (t == null) continue;
 			if (player != null && (t == player || t.IsChildOf(player))) continue;
 			if (t.IsChildOf(transform)) continue;
+			if (IsDoor(t)) continue; // never adhere to a door — it gets stuck clinging to the panel
 			if (h.distance < bestDist) { bestDist = h.distance; best = h; found = true; }
 		}
 		return found;
+	}
+
+	/// <summary>
+	/// True if this collider is a door (a hinge pivot, a door panel, or anything carrying a
+	/// HingedDoorInteractable). The wall-crawler must IGNORE doors so it only sticks to structural
+	/// walls/ceiling — otherwise it clings to a closed door and oscillates at the panel edges
+	/// ("stuck on the door"). Note: structural walls named like "Wall_Door_01" start with "Wall"
+	/// and are NOT excluded.
+	/// </summary>
+	private static bool IsDoor(Transform t)
+	{
+		Transform cur = t;
+		int depth = 0;
+		while (cur != null && depth < 6)
+		{
+			if (cur.GetComponent<WhisperingShadows.Interactables.HingedDoorInteractable>() != null) return true;
+			string n = cur.name;
+			if (n.EndsWith("_Hinge", System.StringComparison.OrdinalIgnoreCase)) return true;
+			if (n.StartsWith("Door", System.StringComparison.OrdinalIgnoreCase)) return true; // "Door_01_Base"
+			cur = cur.parent;
+			depth++;
+		}
+		return false;
 	}
 
 	private AudioSource MakeSource(bool loop, float vol, float maxDist)
