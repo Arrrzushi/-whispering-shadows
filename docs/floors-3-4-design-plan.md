@@ -1,8 +1,10 @@
 # Floors 3 & 4 — Creepy Progression Plan
 
-**Date:** 2026-05-31
-**Status:** Design document. No code written yet — this is the agreed scope, asset list, and build order before implementation begins.
+**Date:** 2026-05-31 (plan) · **Last updated:** 2026-06-16 (as-built)
+**Status:** BUILT. Floors 3 & 4 are implemented and playable. §14 below is the authoritative "as-built" record — where §1–§13 (the original plan) and §14 disagree, **§14 wins**.
 **Companion doc:** [`floor1-ghost-stuck-at-hall-fix.md`](floor1-ghost-stuck-at-hall-fix.md) for current project state.
+
+> **Jump to the current truth:** [§14 As-Built](#14-as-built-state-2026-06-16) · [§14.4 Spider saga + ceiling problem](#144-the-f4-spider-saga--why-it-ended-as-a-floor-chaser)
 
 ---
 
@@ -525,3 +527,67 @@ These take priority over §1-§11 where they conflict:
 6. **Anything that broke / surprised** during manual placement — NavMesh holes, mis-scaled models, audio that didn't import, etc.
 
 Once that's in, we'll pick up the build order conversation and start writing scripts.
+
+---
+
+## 14. AS-BUILT STATE (2026-06-16)
+
+Everything below reflects what is actually in the project now. This supersedes the plan above wherever they differ.
+
+### 14.1 Scene layout
+- **Floor 4 is now its own scene: `Assets/F4.unity`.** It was split out of `Assets/CA3.unity`. F4 entities (spider, feeding bowl, meat packs, gun/crossbow pickups) live in `F4.unity`. When something "isn't carrying over," it's almost always because it was placed in the wrong one of these two scenes.
+- F1–F3 remain in `CA3.unity`.
+
+### 14.2 Floor 4 weapons & items (final)
+- **Gun = Floor 3 weapon. Crossbow = Floor 4 weapon.** (Reversed from earlier confusion.)
+- **Crossbow** (`CodexCrossbowController` + `CodexArrowProjectile`): HUD-only (crosshair + "loaded" + bolt count + reload bar), left-click fires a **visible flying bolt** that sticks on impact. Spawns on the F4 floor near the lift (was wrongly spawning on the ceiling — fixed by casting down from just above the F4 floor band). Bolt → spider takedown (see §14.4).
+- **Two distinct meat models — do not mix them up:**
+  - `Assets/Resources/Models/meat_pack.glb` — the **pickup** meat the player collects (`MeatPack_F4_1..4`).
+  - `Assets/Resources/Models/Meat.glb` — the **in-bowl** "fed" meat that appears in the bowl.
+- **Feeding bowl** (`CodexFeedingBowl`): bring meat, press **E** near the bowl → 3 s feed (code-generated radial ring; do NOT use Unity's `Knob.psd` — it's missing here and froze the feed) → meat appears in the bowl → bowl lures the spider. **The 15 s safe window starts when the spider actually reaches the bowl and bites** (`NotifyEating`), not when you feed.
+- **HUD:** carrying meat shows a bold top-left "MEAT PACKS xN (take to the bowl, press E to feed)".
+- **Interact hit-zones must be sized in WORLD space.** Models are scaled down (~0.12–0.24), so a local-size collider becomes a sub-5cm speck the interact ray can't hit → no prompt. Bowl/pack/torch hit-zones are all world-sized now.
+
+### 14.3 F4 lighting & doors
+- **F4 is bright** (user lit it manually). `CodexFloor4DarkDirector.enableDirector = false` by default so it never blacks out the hand-lit floor. (The original "pitch-black until F3 cleared" idea is abandoned.)
+- **Locked F4 doors stay SOLID with a "Locked" prompt** (`HingedDoorInteractable.Locked`), not collider-disabled pass-throughs. `CodexFloor4RoomLock` flips that flag and keeps colliders enabled.
+
+### 14.4 The F4 spider saga — why it ended as a floor chaser
+
+The Floor-4 enemy is `CodexWallCrawlerGhost` on `HorrorSpider_F4` (built from `HorrorSpider.prefab` / `Spider_Crawl.fbx`). Its behavior went through several iterations; this records what worked and what didn't so we don't repeat it.
+
+**Animation (resolved):**
+- The spider's character is the original textured `Spider_Crawl` model.
+- It plays the new **`spider_crawling.fbx`** clip via **Humanoid retargeting** — BOTH the character and the clip FBX are set to `animationType = Human` with their OWN avatar (`CreateFromThisModel`). Retargeting bridges the bone-path difference (`Armature/mixamorig:Hips` vs `mixamorig:Hips`) that made the plain (Generic) attempt freeze.
+- **Lesson:** a Mixamo clip only plays on a model with a matching rig OR via Humanoid retargeting. `CopyFromOther` (copying the character's avatar onto the clip) silently dropped the clip — use `CreateFromThisModel` on the clip instead.
+- Always build the spider from `HorrorSpider.prefab` (textured + correct collider), NOT the raw `Spider_Crawl.fbx` (the raw FBX instance came in **white/untextured** and with the wrong collider, which also broke wall adherence).
+- `wolf_spider.glb` was a brief experiment (a properly-rigged spider with its own anims) — **unused**, kept in the repo for now.
+
+**The ceiling problem (the big one):**
+- The original design wanted the spider to **crawl on walls/ceiling** and only descend to attack/eat. This was implemented as raycast surface-adherence (down-cast to stay glued, forward-cast for inner corners, feeler-cast to wrap outer corners).
+- It was **never reliable.** Failure modes we hit, in order: crawled out a window/over a wall-top and **fell out of the building**; got **stuck oscillating at wall edges / doorways**; **clung to door panels**; and — the recurring one — **ate from the ceiling / wouldn't come down.**
+- Root cause of "eats from the ceiling": a spider on the *ceiling* has no "down" along its surface, so the crawl-down step couldn't move it; and the floor-snap raycast started *above* the spider (`+up*0.5`), so from the ceiling it hit the ceiling and "landed" right back up top.
+- Anti-escape recovery made it worse: it teleported the spider to `player.position + up` (**spawned on top of the player**), and its horizontal player-distance leash could **loop forever** (teleport to spawn → spawn still far from player → teleport again).
+
+**What it is NOW (the compromise that's reliable):**
+- `CodexWallCrawlerGhost.groundMode = true` (default) → the spider is a **pure NavMesh hallway chaser**: runs the halls, chases the player, opens unlocked doors, comes to the bowl **on the floor**, eats on the floor. It physically cannot get stuck on walls/ceiling because it never leaves the NavMesh.
+- A **hybrid ceiling-stalk** was built (`useCeilingStalk`) — stalk the ceiling, drop only to kill/eat, climb back up — but the ceiling-eating issue resurfaced through the lure path, so **`useCeilingStalk = false` by default.** The ceiling code remains in the file, dormant, behind that one toggle if anyone wants to revisit it.
+- Anti-escape (`EnforceBounds`/`RecoverIntoBounds`) now: **skipped entirely in ground mode** (NavMesh contains the spider); in wall mode it only triggers on genuine geometry escape (through the roof / below the floor), recovers to **spawn** (never onto the player), and is debounced to ≤ once/second.
+- **Crossbow takedown:** a bolt → `HitByBolt()` → spider **drops to the floor, plays `spider_ded.fbx` (Humanoid, non-looping, held pose) for 30 s, then revives** and resumes hunting. New "Dead" state on `SpiderChar.controller`. It can't chase/lure/kill while downed. Meat remains the longer/safer distraction; the crossbow is the quick temporary takedown.
+- **Eating = a pause** (animator `Speed`→0 freezes the crawl pose), not a separate eat clip.
+
+### 14.5 Key reusable lessons (so we stop re-hitting them)
+1. **Sketchfab/Mixamo FBX & GLB bake hidden Lights AND Cameras.** Always disable `importLights`/`importCameras`; strip stray `Light`/`Camera` components from instances. (A baked Camera on the dropped torch literally rendered a second viewpoint over the screen; a 1000-intensity baked light lit the whole room.) See memory `feedback_sketchfab_imports`.
+2. **World-size interact colliders.** Down-scaled models need their pickup/interact box sized by world dimensions, or the prompt never appears.
+3. **Two scenes exist (`CA3.unity` + `F4.unity`).** Place F4 content in `F4.unity`. Editor placement menus auto-save the active scene — run them in **Edit mode**, never Play (Play-mode placement is discarded).
+4. **Code-driven AI behavior is independent of the animation clip** — swapping/adding an animation never changes behavior; only the visible motion.
+5. **Transform-driven adherence (wall-crawl) is fragile; NavMesh is reliable.** When in doubt for "must always work," prefer NavMesh ground movement.
+
+### 14.6 Editor tooling (all under `Tools/Codex/F34/…`, in `Assets/Editor/CodexF34Diag.cs` + `CodexF34Setup.cs`)
+- **Place Feeding Bowl On F4**, **Place Meat Packs On F4**, **Finalize: Remove F3 Test Pickups + Place Gun Near F4 Lift**, **Light: Brighten F4 + Disable Dark Director**.
+- **Spider:** Restore My Character + New Crawl (Humanoid), Wire Crossbow Takedown (dead anim), Restore Original Crawl, Use New Crawl, Rebuild From Wolf Spider (experiment), Inspect Spider Models + Anims.
+- **Diag:** WHAT IS BLOCKING THE CAMERA, Dump All Pickup Transforms, Find/Kill Rogue Lights, Fix: Disable Light+Camera Import.
+
+### 14.7 Still open / possible polish
+- F3 cold-blue lighting tint; slow-elevator note prop placement verification; per-floor kill variations; journal sub-objective lines. None block playability.
+- The dormant ceiling-stalk could be revived if the lure-from-ceiling descent is made as bulletproof as the ground path.

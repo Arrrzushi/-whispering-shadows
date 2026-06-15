@@ -15,7 +15,7 @@ using UnityEngine.AI; // only to DISABLE any NavMeshAgent — this ghost never u
 [DisallowMultipleComponent]
 public class CodexWallCrawlerGhost : MonoBehaviour
 {
-	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase, LuredToBowl, Downed }
+	private enum State { Seeking, Crawling, Descending, Eating, Returning, GroundChase, LuredToBowl, Downed, CeilingStalk }
 
 	[Header("Crawl")]
 	[SerializeField] private float crawlSpeed = 1.4f;
@@ -56,6 +56,24 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	[SerializeField] private float meatSenseRadius = 4f;
 	[SerializeField] private float meatEatSeconds = 45f;
 
+	[Header("Movement mode")]
+	[Tooltip("GROUND MODE (default): reliable NavMesh hallway movement (no fragile wall-corner crawling). Leave ON.")]
+	[SerializeField] private bool groundMode = true;
+
+	[Tooltip("CEILING STALK: while in ground mode, the spider spends part of its time hanging from the CEILING tracking you overhead (creepy), and only DROPS to the floor to attack/kill or to eat. Off = pure floor chaser (reliable — current default).")]
+	[SerializeField] private bool useCeilingStalk = false;
+	[Tooltip("Seconds it stalks on the ceiling before dropping to a floor-chase stint.")]
+	[SerializeField] private float ceilingStintSeconds = 9f;
+	[Tooltip("Seconds it chases on the floor before climbing back up to the ceiling.")]
+	[SerializeField] private float floorStintSeconds = 8f;
+	[Tooltip("How far below the ceiling surface the body hangs (so the model doesn't clip into the ceiling).")]
+	[SerializeField] private float ceilingHang = 0.35f;
+	[Tooltip("Ceiling stalk speed (XZ tracking toward the player).")]
+	[SerializeField] private float ceilingStalkSpeed = 2.2f;
+
+	private float ceilingStintTimer, floorStintTimer, ceilingProgressTimer;
+	private Vector3 ceilingLastPos;
+
 	[Header("Doors / ground chase")]
 	[Tooltip("If the spider can't reach you on the walls (you ducked into a room, or it got pinned), it drops to the floor and chases on the NavMesh — opening unlocked doors on the way — then climbs a wall again.")]
 	[SerializeField] private float groundChaseSpeed = 3f;
@@ -74,14 +92,13 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	[SerializeField] private float f4FloorY = 0.06f;
 	[SerializeField] private LayerMask wallMask = ~0;
 
-	[Header("Containment (anti-escape)")]
-	[Tooltip("If the ghost ever gets further than this (XZ) from the player, it has escaped the building — it is snapped back onto an interior wall near the player.")]
-	[SerializeField] private float maxLeashFromPlayer = 24f;
+	[Header("Containment (anti-escape, wall mode only)")]
 	[Tooltip("Highest the ghost may climb above the floor (keeps it under the roof so it can't wrap over a wall-top to the exterior). Ceiling is auto-detected; this is the fallback/cap.")]
 	[SerializeField] private float maxClimbHeight = 3.4f;
 
 	private float boundMinY, boundMaxY;
 	private bool boundsInit;
+	private float recoverDebounce;
 
 	[Header("Animator")]
 	[SerializeField] private string speedParam = "Speed";
@@ -192,9 +209,18 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		spawnPos = transform.position;
 		lastPos = transform.position;
 
-		// Try to grab a wall immediately; otherwise seek one.
-		if (AcquireSurface(out var hit)) AttachToSurface(hit);
-		else { state = State.Seeking; retryTimer = retryInterval; }
+		if (groundMode)
+		{
+			// Start by stalking from the ceiling if enabled (creepy), else just chase on the floor.
+			if (useCeilingStalk && EnterCeilingStalk()) { /* up top */ }
+			else EnterGroundChase();
+		}
+		else
+		{
+			// Experimental wall/ceiling crawl.
+			if (AcquireSurface(out var hit)) AttachToSurface(hit);
+			else { state = State.Seeking; retryTimer = retryInterval; }
+		}
 
 		freezeCountdown = Random.Range(freezeIntervalRange.x, freezeIntervalRange.y);
 	}
@@ -275,6 +301,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			case State.GroundChase: TickGroundChase(dt); break;
 			case State.LuredToBowl: TickLure(dt); break;
 			case State.Downed:      TickDowned(dt); break;
+			case State.CeilingStalk: TickCeilingStalk(dt); break;
 		}
 
 		EnforceBounds(); // anti-escape safety net — runs after all movement
@@ -509,10 +536,92 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		groundTimer = maxGroundSeconds;
 		groundRepath = 0f;
 		stuckTimer = 0f;
+		floorStintTimer = floorStintSeconds;
 		// Stand the spider upright as it drops to the floor (no longer belly-to-wall).
 		surfaceNormal = Vector3.up;
 		SetAgent(true);
 		PlayOneShot(hissClip, 0.7f);
+	}
+
+	// ───────────────────────── CEILING STALK ─────────────────────────
+
+	/// <summary>Climb to the ceiling above the spider and start stalking the player from up there.
+	/// Returns false (and does nothing) if there's no ceiling overhead — caller falls back to ground.</summary>
+	private bool EnterCeilingStalk()
+	{
+		if (!FindCeilingAbove(transform.position, out float ceilY)) return false;
+		state = State.CeilingStalk;
+		ceilingStintTimer = ceilingStintSeconds;
+		ceilingProgressTimer = 0f;
+		ceilingLastPos = transform.position;
+		SetAgent(false);             // ceiling movement is transform-driven, not NavMesh
+		surfaceNormal = Vector3.down; // belly to the ceiling
+		return true;
+	}
+
+	private void TickCeilingStalk(float dt)
+	{
+		// Attack chance: if the player is roughly beneath us and close, DROP to kill (the only reason
+		// to come down besides eating). Reuses the tested lunge.
+		Vector3 gXZ = transform.position; gXZ.y = 0f;
+		Vector3 pXZ = player.position; pXZ.y = 0f;
+		float xz = Vector3.Distance(gXZ, pXZ);
+		if (xz <= attackTriggerDistance && cooldownTimer <= 0f) { EnterDescending(); return; }
+
+		// Hold to the ceiling above our current XZ; if none, drop to a floor chase (reliable).
+		if (!FindCeilingAbove(transform.position, out float ceilY)) { EnterGroundChase(); return; }
+		Vector3 pos = transform.position;
+		pos.y = Mathf.MoveTowards(pos.y, ceilY, 4f * dt);
+
+		// Track the player's XZ — but only step where there's still ceiling (don't drift into a gap).
+		Vector3 toPlayer = pXZ - gXZ;
+		if (toPlayer.sqrMagnitude > 0.04f)
+		{
+			Vector3 dir = toPlayer.normalized;
+			Vector3 cand = pos + dir * ceilingStalkSpeed * dt;
+			if (FindCeilingAbove(cand, out float candCeil))
+			{
+				cand.y = Mathf.MoveTowards(pos.y, candCeil, 4f * dt);
+				pos = cand;
+			}
+			// Face travel direction (yaw only; it hangs upside down via surfaceNormal=down).
+			Vector3 face = dir; face.y = 0f;
+			if (face.sqrMagnitude > 0.01f)
+				transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(face.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+		}
+		transform.position = pos;
+
+		// Anti-stuck on the ceiling (e.g. wedged at a ceiling gap): drop to a floor chase.
+		ceilingProgressTimer += dt;
+		if ((transform.position - ceilingLastPos).sqrMagnitude > 0.09f) { ceilingLastPos = transform.position; ceilingProgressTimer = 0f; }
+		else if (ceilingProgressTimer > 2f) { EnterGroundChase(); return; }
+
+		// End of the ceiling stint → drop down and chase on the floor for a while.
+		ceilingStintTimer -= dt;
+		if (ceilingStintTimer <= 0f) EnterGroundChase();
+	}
+
+	/// <summary>Raycast up to find the ceiling above a point. Skips player/own/doors.</summary>
+	private bool FindCeilingAbove(Vector3 fromXZ, out float ceilingHangY)
+	{
+		ceilingHangY = 0f;
+		Vector3 origin = new Vector3(fromXZ.x, Mathf.Max(transform.position.y, f4FloorY + 0.3f), fromXZ.z);
+		var hits = Physics.RaycastAll(origin, Vector3.up, 6f, ~0, QueryTriggerInteraction.Ignore);
+		float best = float.MaxValue;
+		bool found = false;
+		for (int i = 0; i < hits.Length; i++)
+		{
+			var h = hits[i];
+			var t = h.transform;
+			if (t == null) continue;
+			if (player != null && (t == player || t.IsChildOf(player))) continue;
+			if (t.IsChildOf(transform)) continue;
+			if (IsDoor(t)) continue;
+			if (h.normal.y > -0.4f) continue;        // must face DOWN = a ceiling, not a wall
+			if (h.point.y < best) { best = h.point.y; found = true; }
+		}
+		if (found) ceilingHangY = best - ceilingHang;
+		return found;
 	}
 
 	private void TickGroundChase(float dt)
@@ -537,32 +646,88 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		}
 		else
 		{
-			// Couldn't get on the NavMesh — bail back to seeking a wall.
-			SetAgent(false);
-			state = State.Seeking;
-			retryTimer = retryInterval;
+			// Not on the NavMesh yet — keep retrying the warp (don't fall back to wall-seeking,
+			// which is what kept getting the spider stuck). Ground mode never climbs walls.
+			SetAgent(true);
+			if (!groundMode && agent != null && !agent.isOnNavMesh)
+			{
+				SetAgent(false);
+				state = State.Seeking;
+				retryTimer = retryInterval;
+			}
 			return;
 		}
 
-		// After a while, climb a wall again for variety (only if the player is reachable/open).
-		groundTimer -= dt;
-		if (groundTimer <= 0f)
+		// Hybrid: after a floor-chase stint, climb back to the ceiling to stalk again (creepy cadence).
+		if (groundMode && useCeilingStalk)
 		{
-			if (AcquireSurface(out var h)) { SetAgent(false); AttachToSurface(h); }
-			else groundTimer = 2.5f;
+			floorStintTimer -= dt;
+			if (floorStintTimer <= 0f)
+			{
+				if (!EnterCeilingStalk()) floorStintTimer = 3f; // no ceiling here — keep chasing, retry soon
+			}
+		}
+		// Only the experimental wall mode ever climbs an arbitrary wall.
+		else if (!groundMode)
+		{
+			groundTimer -= dt;
+			if (groundTimer <= 0f)
+			{
+				if (AcquireSurface(out var h)) { SetAgent(false); AttachToSurface(h); }
+				else groundTimer = 2.5f;
+			}
 		}
 	}
+
+	private Vector3 lureFloorPoint;
 
 	private void EnterLure(CodexFeedingBowl bowl)
 	{
 		luredBowl = bowl;
 		state = State.LuredToBowl;
-		lurePhase = 0;             // crawl DOWN the wall first (visible descent)
-		lureDescendTimer = 3.5f;   // fallback: if it can't crawl down (e.g. on the ceiling), drop after this
-		SetAgent(false);           // descent is transform-driven on the wall
-		lureLastY = transform.position.y;
-		lureProgressTimer = 0f;
 		PlayOneShot(hissClip, 0.6f);
+
+		if (groundMode)
+		{
+			// Already on the floor — just run to the bowl on the NavMesh. No descent.
+			lurePhase = 1;
+			SetAgent(true);
+			return;
+		}
+
+		lurePhase = 0;             // descend to the floor first (visible drop)
+		lureDescendTimer = 2.5f;   // hard cap on the descent
+		SetAgent(false);           // descent is transform-driven
+		// Compute the floor point UNDER the spider up front, robustly — this is what guarantees it
+		// always comes down (the ceiling case used to leave it stuck up high).
+		lureFloorPoint = FindFloorUnderMe();
+	}
+
+	/// <summary>
+	/// Finds the real floor directly below the spider. Uses RaycastAll downward and SKIPS the
+	/// surface it's currently clinging to (the ceiling/wall, within ~1m) so it doesn't mistake that
+	/// for the floor — then takes the lowest upward-facing hit. Falls back to f4FloorY.
+	/// </summary>
+	private Vector3 FindFloorUnderMe()
+	{
+		Vector3 xz = transform.position;
+		float floorY = f4FloorY;
+		var hits = Physics.RaycastAll(transform.position + Vector3.up * 0.1f, Vector3.down, 60f, ~0, QueryTriggerInteraction.Ignore);
+		float lowest = float.MaxValue;
+		bool found = false;
+		for (int i = 0; i < hits.Length; i++)
+		{
+			var h = hits[i];
+			var t = h.transform;
+			if (t == null) continue;
+			if (player != null && (t == player || t.IsChildOf(player))) continue;
+			if (t.IsChildOf(transform)) continue;       // own collider
+			if (h.distance < 1.0f) continue;             // the surface we're clinging to (ceiling/wall)
+			if (h.normal.y < 0.4f) continue;             // must face up = a floor, not a wall/ceiling underside
+			if (h.point.y < lowest) { lowest = h.point.y; found = true; }
+		}
+		if (found) floorY = lowest;
+		return new Vector3(xz.x, floorY + 0.05f, xz.z);
 	}
 
 	private void TickLure(float dt)
@@ -576,32 +741,29 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			return;
 		}
 
-		// PHASE 0 — crawl down to the floor. If it can't make downward progress (it's on the CEILING,
-		// where "down" isn't along the surface, or it's wedged), bail to the NavMesh which warps it
-		// down to the floor — so it never gets stuck eating up high.
+		// PHASE 0 — DROP to the floor. Lerp straight down to the pre-computed floor point (works the
+		// same whether on a wall or the ceiling), playing the crawl anim. Guaranteed to land.
 		if (lurePhase == 0)
 		{
 			lureDescendTimer -= dt;
-			lureProgressTimer += dt;
-			if (lureLastY - transform.position.y > 0.15f) { lureLastY = transform.position.y; lureProgressTimer = 0f; }
-			bool reachedFloor = transform.position.y <= f4FloorY + 0.5f;
-			bool notDescending = lureProgressTimer > 0.8f; // stuck / on a ceiling
-			if (reachedFloor || notDescending || lureDescendTimer <= 0f)
+			Vector3 p = transform.position;
+			p.x = lureFloorPoint.x; p.z = lureFloorPoint.z;
+			p.y = Mathf.MoveTowards(p.y, lureFloorPoint.y, 6f * dt);
+			transform.position = p;
+
+			// Right itself upright as it comes down.
+			surfaceNormal = Vector3.up;
+			Vector3 fwd = transform.forward; fwd.y = 0f;
+			if (fwd.sqrMagnitude > 0.01f)
+				transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fwd.normalized, Vector3.up), dt * 6f);
+			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+
+			if (transform.position.y <= lureFloorPoint.y + 0.05f || lureDescendTimer <= 0f)
 			{
-				// GUARANTEE it lands on the floor: raycast straight down and place it on that surface,
-				// then hand off to the NavMesh. (Relying on the agent warp alone sometimes missed,
-				// leaving it eating up high — this makes coming down deterministic.)
-				if (CastWall(transform.position + Vector3.up * 0.5f, Vector3.down, 40f, out var floorHit))
-					transform.position = floorHit.point + Vector3.up * 0.05f;
-				surfaceNormal = Vector3.up;
-				Vector3 fwd = transform.forward; fwd.y = 0f;
-				if (fwd.sqrMagnitude > 0.01f)
-					transform.rotation = Quaternion.LookRotation(fwd.normalized, Vector3.up);
+				transform.position = lureFloorPoint;
 				lurePhase = 1;
 				SetAgent(true);
-				return;
 			}
-			DescendWallStep(dt);
 			return;
 		}
 
@@ -773,6 +935,8 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	private void EnterReturning()
 	{
+		// Ground mode never goes back to a wall — it just resumes the hallway chase.
+		if (groundMode) { EnterGroundChase(); return; }
 		SetAgent(false);
 		state = State.Returning;
 	}
@@ -906,17 +1070,24 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	private void EnforceBounds()
 	{
+		// Ground mode is contained by the NavMesh itself — the anti-escape recovery (which teleported
+		// the spider next to the player) must NOT run here. Only the experimental wall-crawl needs it.
+		if (groundMode) return;
+
 		if (!boundsInit) InitBounds();
 
-		Vector3 a = transform.position; a.y = 0f;
-		Vector3 b = player.position; b.y = 0f;
-		bool escaped =
-			transform.position.y > boundMaxY + 0.6f ||  // climbed over the roof
-			transform.position.y < boundMinY - 0.6f ||  // fell below the floor
-			Vector3.Distance(a, b) > maxLeashFromPlayer; // wandered out of the building
+		if (recoverDebounce > 0f) recoverDebounce -= Time.deltaTime;
 
-		if (escaped)
+		// "Escaped" = genuine GEOMETRY escape only (climbed over the roof / fell below the floor).
+		// The old horizontal player-distance leash was removed: being far from the player is NORMAL,
+		// and teleporting to spawn when spawn is also far from the player looped forever.
+		bool escaped =
+			transform.position.y > boundMaxY + 0.6f ||
+			transform.position.y < boundMinY - 0.6f;
+
+		if (escaped && recoverDebounce <= 0f)
 		{
+			recoverDebounce = 1f; // never recover more than once per second (extra loop guard)
 			RecoverIntoBounds();
 			return;
 		}
@@ -929,22 +1100,14 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	private void RecoverIntoBounds()
 	{
-		// Snap back into play: reattach onto a wall near the player (creepy reappearance), or
-		// fall back to spawn. Never leaves the spider drifting in the void.
+		// Bring it back to its SPAWN point (never on top of the player — that was the jump-scare bug),
+		// then reacquire a wall from there.
 		SetAgent(false);
-		transform.position = player.position + Vector3.up * 1.0f;
-		if (AcquireSurface(out var h))
-		{
-			AttachToSurface(h);
-		}
-		else
-		{
-			transform.position = spawnPos;
-			state = State.Seeking;
-			retryTimer = retryInterval;
-		}
-		cooldownTimer = Mathf.Max(cooldownTimer, 0.5f); // brief grace so it doesn't instantly lunge on respawn
-		Debug.Log("[WallCrawler] Escaped building — recovered onto a wall near the player.");
+		transform.position = spawnPos;
+		if (AcquireSurface(out var h)) AttachToSurface(h);
+		else { state = State.Seeking; retryTimer = retryInterval; }
+		cooldownTimer = Mathf.Max(cooldownTimer, 0.5f);
+		Debug.Log("[WallCrawler] Out of bounds — recovered to spawn.");
 	}
 
 	// ───────────────────────── HELPERS ─────────────────────────
