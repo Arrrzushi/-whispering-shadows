@@ -109,22 +109,23 @@ public class CodexFloorCuller : MonoBehaviour
 			float height = b.size.y;
 			if (height > spanAlwaysVisibleMeters) { alwaysCount++; continue; }
 
-			// Bounds-overlap classification: a renderer goes in EVERY floor whose Y range it
-			// touches. Critical for shared ceiling/floor slabs (F1 ceiling = F2 floor — same mesh,
-			// must be visible from both floors). Centre-only classification used to hide these.
-			bool tagged = false;
-			for (int f = 1; f <= 4; f++)
+			// Classify by the floor band the renderer's CENTRE sits in (using the player-detection
+			// boundaries). Tall things (walls/props) belong to exactly that one floor.
+			int centreFloor = FloorBandOfY(b.center.y);
+
+			floorRenderers[centreFloor].Add(r);
+			floorCounts[centreFloor]++;
+
+			// SHARED SLAB FIX: a thin, wide, horizontal slab is a floor/ceiling tile. The slab that
+			// is floor N's FLOOR is also floor N-1's CEILING — so it must also be visible from the
+			// floor BELOW, or that floor's ceiling looks transparent. (This is the bug where every
+			// floor had a see-through roof: the ceiling slab sits in the upper floor's Y band.)
+			bool thinSlab = b.size.y < 0.8f && (b.size.x > 1.5f || b.size.z > 1.5f);
+			if (thinSlab && centreFloor > 1)
 			{
-				float fBottom = FloorBottomYInclusive(f);
-				float fTop = FloorTopYInclusive(f);
-				if (b.max.y >= fBottom - boundaryTolerance && b.min.y <= fTop + boundaryTolerance)
-				{
-					floorRenderers[f].Add(r);
-					floorCounts[f]++;
-					tagged = true;
-				}
+				floorRenderers[centreFloor - 1].Add(r);
+				floorCounts[centreFloor - 1]++;
 			}
-			if (!tagged) alwaysCount++;
 		}
 
 		built = true;
@@ -152,6 +153,24 @@ public class CodexFloorCuller : MonoBehaviour
 		if (centreY < floor2MaxY + boundaryTolerance) return 2;
 		if (centreY < floor3MaxY + boundaryTolerance) return 3;
 		return 4;
+	}
+
+	// Geometry-classification boundaries = the actual FLOOR LEVELS of the floors above
+	// (F2 floor, F3 floor, F4 floor). These are NOT the mid-gap player-detection boundaries
+	// (-7/-4/-1). A wall centred at -6.8 lives in the F1 ROOM (floor -8.82, ceiling -5.94);
+	// the old -7 boundary wrongly read it as F2 and hid hallway walls when standing on F1.
+	[Header("Geometry room boundaries (floor levels above)")]
+	[SerializeField] private float roomBoundF1F2 = -5.94f;
+	[SerializeField] private float roomBoundF2F3 = -3.01f;
+	[SerializeField] private float roomBoundF3F4 = 0.06f;
+
+	/// <summary>Which ROOM (floor) a renderer's centre sits in, by floor-level boundaries.</summary>
+	private int FloorBandOfY(float y)
+	{
+		if (y < roomBoundF1F2) return 1; // F1 room: below the F2 floor
+		if (y < roomBoundF2F3) return 2; // F2 room
+		if (y < roomBoundF3F4) return 3; // F3 room
+		return 4;                        // F4 room
 	}
 
 	private float FloorBottomYInclusive(int floor)
