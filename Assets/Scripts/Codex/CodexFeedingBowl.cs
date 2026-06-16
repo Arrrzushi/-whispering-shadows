@@ -32,8 +32,13 @@ public class CodexFeedingBowl : MonoBehaviour, IInteractable
 	[Tooltip("A meat model that becomes visible in the bowl once fed (optional).")]
 	[SerializeField] private GameObject meatInBowlVisual;
 
+	[Header("Eating spot")]
+	[Tooltip("The exact spot the spider walks to and eats from — placed on the floor right next to the bowl. If unset, the bowl's own position is used.")]
+	[SerializeField] private Transform eatPoint;
+
 	public bool IsLuring { get; private set; }
-	public Vector3 EatPoint => transform.position;
+	/// <summary>Where the spider should stand to eat — the dedicated floor point beside the bowl.</summary>
+	public Vector3 EatPoint => eatPoint != null ? eatPoint.position : transform.position;
 
 	private bool feeding;
 	private bool eatingStarted;     // set true when the spider reaches the bowl and bites

@@ -783,6 +783,24 @@ public static class CodexF34Diag
 			if (prop != null) { prop.objectReferenceValue = meat; so.ApplyModifiedProperties(); }
 		}
 
+		// --- Eat-point: the exact floor spot the spider walks to and eats from, ~0.6m beside the
+		// bowl, snapped onto the F4 floor. The spider paths here (through the hallway) to feed. ---
+		{
+			var ep = new GameObject("EatPoint");
+			ep.transform.SetParent(bowl.transform, true);
+			Vector3 side = bowl.transform.position + bowl.transform.forward * 0.6f;
+			// Drop it to the floor under that spot.
+			if (Physics.Raycast(side + Vector3.up * 1.5f, Vector3.down, out var fh, 6f, ~0, QueryTriggerInteraction.Ignore))
+				side = fh.point;
+			else
+				side.y = bowl.transform.position.y;
+			ep.transform.position = side + Vector3.up * 0.02f;
+
+			var soEp = new SerializedObject(feeder);
+			var epProp = soEp.FindProperty("eatPoint");
+			if (epProp != null) { epProp.objectReferenceValue = ep.transform; soEp.ApplyModifiedProperties(); }
+		}
+
 		Selection.activeGameObject = bowl;
 		EditorGUIUtility.PingObject(bowl);
 
@@ -792,6 +810,42 @@ public static class CodexF34Diag
 			UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
 
 		Debug.Log($"[F34Diag] Feeding bowl ({(real ? "REAL model" : "placeholder")}) placed at {pos}, sized to ~{BowlTargetSize}m, meat-in-bowl wired. Drag to your corner. Bring meat + press E (3s) -> spider lured 15s. Scene SAVED.");
+	}
+
+	[MenuItem("Tools/Codex/F34/Spider: Add Bowl Eat-Point (next to plate)")]
+	public static void AddBowlEatPoint()
+	{
+		var feeder = Object.FindObjectOfType<CodexFeedingBowl>();
+		if (feeder == null) { Debug.LogError("[F34Diag] No CodexFeedingBowl in the scene — place the bowl first."); return; }
+		var bowl = feeder.transform;
+
+		// Reuse an existing EatPoint child or make one.
+		Transform ep = bowl.Find("EatPoint");
+		if (ep == null)
+		{
+			var go = new GameObject("EatPoint");
+			go.transform.SetParent(bowl, true);
+			ep = go.transform;
+		}
+
+		// Place it ~0.6m in front of the bowl, dropped to the floor below that spot.
+		Vector3 side = bowl.position + bowl.forward * 0.6f;
+		if (Physics.Raycast(side + Vector3.up * 1.5f, Vector3.down, out var fh, 6f, ~0, QueryTriggerInteraction.Ignore))
+			side = fh.point;
+		else
+			side.y = bowl.position.y;
+		ep.position = side + Vector3.up * 0.02f;
+
+		var so = new SerializedObject(feeder);
+		var prop = so.FindProperty("eatPoint");
+		if (prop != null) { prop.objectReferenceValue = ep; so.ApplyModifiedProperties(); }
+
+		Selection.activeGameObject = ep.gameObject;
+		EditorGUIUtility.PingObject(ep.gameObject);
+		var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
+		UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+		if (!string.IsNullOrEmpty(scene.path)) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+		Debug.Log($"[F34Diag] Eat-point placed at {ep.position} (beside the bowl) and wired. The spider now walks here to eat. Nudge 'EatPoint' if you want it elsewhere. Scene SAVED.");
 	}
 
 	[MenuItem("Tools/Codex/F34/Spider: Wire Crossbow Takedown (dead anim)")]

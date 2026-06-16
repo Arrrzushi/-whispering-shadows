@@ -635,6 +635,10 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 		OpenNearbyDoors();
 
+		// Come DOWN to kill: if the player is close (even on the lower floor across the drop) and in
+		// sight, lunge — a transform-driven homing drop that doesn't need a NavMesh path.
+		if (ShouldDescend()) { EnterDescending(); return; }
+
 		if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
 		{
 			groundRepath -= dt;
@@ -689,9 +693,10 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 		if (groundMode)
 		{
-			// Already on the floor — just run to the bowl on the NavMesh. No descent.
-			lurePhase = 1;
-			SetAgent(true);
+			// Crawl directly to the eat-point (transform-driven). This crosses the terrace->floor
+			// drop where there's NO NavMesh path — so it always reaches the food. No NavMesh touched.
+			lurePhase = 3;
+			SetAgent(false);
 			return;
 		}
 
@@ -741,6 +746,21 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			return;
 		}
 
+		// PHASE 3 (ground mode) — crawl straight to the eat-point beside the plate, dropping across
+		// the terrace->floor ledge as needed. Pure transform movement: no NavMesh, crosses any gap.
+		if (lurePhase == 3)
+		{
+			Vector3 tgt = luredBowl.EatPoint;
+			transform.position = Vector3.MoveTowards(transform.position, tgt, crawlSpeed * dt);
+			surfaceNormal = Vector3.up;
+			Vector3 face = tgt - transform.position; face.y = 0f;
+			if (face.sqrMagnitude > 0.01f)
+				transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(face.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
+			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
+			if (Vector3.Distance(transform.position, tgt) <= 0.7f) lurePhase = 2;
+			return;
+		}
+
 		// PHASE 0 — DROP to the floor. Lerp straight down to the pre-computed floor point (works the
 		// same whether on a wall or the ceiling), playing the crawl anim. Guaranteed to land.
 		if (lurePhase == 0)
@@ -770,7 +790,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		Vector3 target = luredBowl.EatPoint;
 		float d = Vector3.Distance(transform.position, target);
 
-		// PHASE 1 — walk across the floor to the bowl.
+		// PHASE 1 — crawl through the hallway to the dedicated eat-point beside the plate.
 		if (lurePhase == 1)
 		{
 			if (agent != null && agent.isActiveAndEnabled)
@@ -778,8 +798,11 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 				if (!agent.isOnNavMesh) SetAgent(true); // retry the warp-to-floor if it missed
 				if (agent.isOnNavMesh)
 				{
+					// Path to the eat-point, snapped onto the NavMesh so the route always resolves.
+					Vector3 dest = target;
+					if (NavMesh.SamplePosition(target, out var nh, 3f, NavMesh.AllAreas)) dest = nh.position;
 					agent.isStopped = false;
-					agent.SetDestination(target);
+					agent.SetDestination(dest);
 					Vector3 v = agent.velocity; v.y = 0f;
 					if (v.sqrMagnitude > 0.04f)
 						transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(v.normalized, Vector3.up), Mathf.Clamp01(turnSpeed * dt));
@@ -787,8 +810,9 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 			}
 			if (anim != null && !string.IsNullOrEmpty(eatBool)) anim.SetBool(eatBool, false);
 			if (srcEat != null) srcEat.volume = Mathf.Lerp(srcEat.volume, 0f, dt * 3f);
-			// Only start eating once it's actually DOWN near the floor at the bowl (never eat up high).
-			if (d <= 1.7f && transform.position.y <= f4FloorY + 0.9f) lurePhase = 2;
+			// Eat once it has actually arrived AT the eat-point (right next to the plate), on the floor.
+			float flatD = Vector2.Distance(new Vector2(transform.position.x, transform.position.z), new Vector2(target.x, target.z));
+			if (flatD <= 1.1f && transform.position.y <= f4FloorY + 0.9f) lurePhase = 2;
 			return;
 		}
 
@@ -883,8 +907,8 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		if (Vector3.Distance(g, p) > attackTriggerDistance) return false;
 		if (Vector3.Distance(transform.position, player.position) > attackTriggerDistance * verticalSlack) return false;
 
-		// LOS: origin clearly off the surface (away from the wall/ceiling so we don't self-block).
-		Vector3 origin = transform.position - surfaceNormal * (bodyExtent * 0.5f);
+		// LOS from an "eye" above the body — works whether it's on the floor, a wall, or the ceiling.
+		Vector3 origin = transform.position + Vector3.up * 0.6f;
 		Vector3 to = (player.position + Vector3.up) - origin;
 		if (CastWall(origin, to.normalized, to.magnitude, out _)) return false; // a wall is between us
 		return true;
