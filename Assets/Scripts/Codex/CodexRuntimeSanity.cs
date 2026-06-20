@@ -187,6 +187,8 @@ public class CodexRuntimeSanity : MonoBehaviour
             // Floor 3/4 systems — additive, never touch F1/F2 components or NavMesh.
             if (GetComponent<CodexHeldItemSwap>() == null)
                 gameObject.AddComponent<CodexHeldItemSwap>();
+            if (GetComponent<CodexHandInventoryHUD>() == null)
+                gameObject.AddComponent<CodexHandInventoryHUD>();
             if (GetComponent<CodexMeatHolder>() == null)
                 gameObject.AddComponent<CodexMeatHolder>();
             if (GetComponent<CodexMeatThrowable>() == null)

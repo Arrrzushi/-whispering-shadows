@@ -109,23 +109,17 @@ public class CodexFloorCuller : MonoBehaviour
 			float height = b.size.y;
 			if (height > spanAlwaysVisibleMeters) { alwaysCount++; continue; }
 
-			// Classify by the floor band the renderer's CENTRE sits in (using the player-detection
-			// boundaries). Tall things (walls/props) belong to exactly that one floor.
-			int centreFloor = FloorBandOfY(b.center.y);
+			// Floor/ceiling slabs (thin + wide, horizontal) are shared between adjacent floors. If one is
+			// ever culled, the floor you're standing on turns SEE-THROUGH and you see the lit floor below
+			// (glaringly obvious once F4 goes dark). So slabs are ALWAYS visible — never culled.
+			bool thinSlab = b.size.y < 0.8f && (b.size.x > 1.5f || b.size.z > 1.5f);
+			if (thinSlab) { alwaysCount++; continue; }
 
+			// Classify by the floor band the renderer's CENTRE sits in. Tall things (walls/props)
+			// belong to exactly that one floor.
+			int centreFloor = FloorBandOfY(b.center.y);
 			floorRenderers[centreFloor].Add(r);
 			floorCounts[centreFloor]++;
-
-			// SHARED SLAB FIX: a thin, wide, horizontal slab is a floor/ceiling tile. The slab that
-			// is floor N's FLOOR is also floor N-1's CEILING — so it must also be visible from the
-			// floor BELOW, or that floor's ceiling looks transparent. (This is the bug where every
-			// floor had a see-through roof: the ceiling slab sits in the upper floor's Y band.)
-			bool thinSlab = b.size.y < 0.8f && (b.size.x > 1.5f || b.size.z > 1.5f);
-			if (thinSlab && centreFloor > 1)
-			{
-				floorRenderers[centreFloor - 1].Add(r);
-				floorCounts[centreFloor - 1]++;
-			}
 		}
 
 		built = true;

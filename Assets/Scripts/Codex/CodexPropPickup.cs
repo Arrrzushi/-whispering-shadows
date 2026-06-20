@@ -46,9 +46,9 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 			if (!string.IsNullOrEmpty(customPrompt)) return customPrompt;
 			switch (kind)
 			{
-				case PickupKind.Torch:  return "E to pick up Torch (drops current item)";
-				case PickupKind.Gun:    return "E to pick up Gun (drops current item)";
-				case PickupKind.Camera: return "E to pick up Camera (drops current item)";
+				case PickupKind.Torch:  return "E to pick up Torch";
+				case PickupKind.Gun:    return "E to pick up Gun";
+				case PickupKind.Camera: return "E to pick up Camera (needs both hands)";
 				case PickupKind.Meat:   return "E to take Meat";
 			}
 			return "E to pick up";

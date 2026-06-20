@@ -3,9 +3,11 @@ using UnityEngine;
 using WhisperingShadows.Interaction;
 
 /// <summary>
-/// Floor 3/4 single-hand inventory.
-/// The player can hold exactly ONE of: Camera / Torch / Gun.
-/// Picking up a new item drops the current one to the world as the SAME MODEL it was picked up as.
+/// Two-hand inventory.
+///   • CAMERA uses BOTH hands — picking it up drops the torch AND the gun.
+///   • TORCH and GUN use ONE hand each — so you can carry torch + gun at the same time.
+/// Picking up an item that needs a free hand drops only what it has to. Dropped items revive as the
+/// SAME world prop they were picked up as (re-pickable). Discard() lets the UI drop a single item.
 /// </summary>
 [DisallowMultipleComponent]
 public class CodexHeldItemSwap : MonoBehaviour
@@ -13,10 +15,13 @@ public class CodexHeldItemSwap : MonoBehaviour
 	public enum Slot { None, Camera, Torch, Gun }
 
 	public static CodexHeldItemSwap Instance { get; private set; }
+
+	/// <summary>Fired only when an item is ACQUIRED (equipped). (previousRepresentative, equippedSlot).
+	/// Kept for CodexFloorGateSystem which latches hasTorch/hasGun off the equipped slot.</summary>
 	public static event Action<Slot, Slot> OnSlotChanged;
 
-	[Header("Current state")]
-	[SerializeField] private Slot currentSlot = Slot.None;
+	/// <summary>Fired after ANY change to what's in hand (equip OR discard). For HUD refresh.</summary>
+	public static event Action OnHandsChanged;
 
 	[Header("World-prop fallback prefabs")]
 	[Tooltip("Optional defaults — used ONLY if the player drops a slot they never picked up at runtime (no template captured).")]
@@ -36,16 +41,22 @@ public class CodexHeldItemSwap : MonoBehaviour
 	private CodexTorchController torchCtrl;
 	private CodexGunController gunCtrl;
 
-	// REAL WORLD INSTANCES — when the player picks up X, the world prop is DEACTIVATED (not
-	// destroyed) and the reference is stored here. On drop we reactivate it and move it to the
-	// drop position. NO cloning, NO Instantiate, NO template parented to player — that whole
-	// approach was triggering camera-blocking artifacts with FBX models that had complex
-	// hierarchies (lights, skinned meshes, transform helpers, etc).
+	// REAL WORLD INSTANCES — when the player picks up X, the world prop is DEACTIVATED (not destroyed)
+	// and stored here. On drop we reactivate it at the drop position. NO cloning, NO Instantiate.
 	private GameObject torchWorldInstance;
 	private GameObject gunWorldInstance;
 	private GameObject cameraWorldInstance;
 
-	public Slot CurrentSlot => currentSlot;
+	// What's currently in hand. Invariant: holdingCamera is exclusive (never true alongside torch/gun).
+	private bool holdingCamera, holdingTorch, holdingGun;
+
+	public bool HoldingCamera => holdingCamera;
+	public bool HoldingTorch => holdingTorch;
+	public bool HoldingGun => holdingGun;
+	public bool HandsEmpty => !holdingCamera && !holdingTorch && !holdingGun;
+
+	/// <summary>Backwards-compatible "primary" slot (camera &gt; gun &gt; torch &gt; none).</summary>
+	public Slot CurrentSlot => holdingCamera ? Slot.Camera : holdingGun ? Slot.Gun : holdingTorch ? Slot.Torch : Slot.None;
 
 	private void Awake()
 	{
@@ -59,25 +70,23 @@ public class CodexHeldItemSwap : MonoBehaviour
 
 		torchCtrl = GetComponent<CodexTorchController>();
 		if (torchCtrl == null) torchCtrl = gameObject.AddComponent<CodexTorchController>();
-		torchCtrl.SetHeld(false);
 
 		gunCtrl = GetComponent<CodexGunController>();
 		if (gunCtrl == null) gunCtrl = gameObject.AddComponent<CodexGunController>();
-		gunCtrl.SetHeld(false);
 
-		if (cameraCtrl != null && cameraCtrl.HasCamera)
-			currentSlot = Slot.Camera;
+		// The Floor-1 camera pickup gives the camera directly (not via Equip), so sync that here.
+		holdingCamera = cameraCtrl != null && cameraCtrl.HasCamera;
+		holdingTorch = false;
+		holdingGun = false;
+
+		ApplyState();
+		OnHandsChanged?.Invoke();
 	}
 
-	/// <summary>
-	/// Called by pickup interactables: STORE THE WORLD INSTANCE. We don't clone, we don't
-	/// reparent. The picked-up GameObject lives on in the scene, just deactivated, ready to be
-	/// re-activated at a new position when the player drops this slot.
-	/// </summary>
+	/// <summary>Called by pickup interactables BEFORE Equip — stores the world instance for later drop.</summary>
 	public void RememberPickupTemplate(Slot slot, GameObject worldInstance)
 	{
 		if (worldInstance == null) return;
-
 		switch (slot)
 		{
 			case Slot.Torch:  torchWorldInstance  = worldInstance; break;
@@ -86,23 +95,90 @@ public class CodexHeldItemSwap : MonoBehaviour
 		}
 	}
 
+	/// <summary>
+	/// Pick up / equip an item, applying the two-hand rules:
+	///   Camera → free BOTH hands (drop torch + gun).  Torch/Gun → free ONE hand (drop camera if held).
+	/// </summary>
 	public void Equip(Slot newSlot)
 	{
-		if (newSlot == currentSlot) return;
+		Slot prev = CurrentSlot;
 
-		Slot old = currentSlot;
-		DropCurrent();
+		switch (newSlot)
+		{
+			case Slot.Camera:
+				if (holdingCamera) return;
+				if (holdingTorch) DropWorldProp(Slot.Torch);
+				if (holdingGun)   DropWorldProp(Slot.Gun);
+				holdingTorch = false; holdingGun = false;
+				holdingCamera = true;
+				break;
 
-		currentSlot = newSlot;
-		ApplySlot();
+			case Slot.Torch:
+				if (holdingTorch) return;
+				if (holdingCamera) { DropWorldProp(Slot.Camera); holdingCamera = false; }
+				holdingTorch = true;
+				break;
 
-		OnSlotChanged?.Invoke(old, newSlot);
+			case Slot.Gun:
+				if (holdingGun) return;
+				if (holdingCamera) { DropWorldProp(Slot.Camera); holdingCamera = false; }
+				holdingGun = true;
+				break;
+
+			default:
+				return;
+		}
+
+		ApplyState();
+		OnSlotChanged?.Invoke(prev, newSlot);
+		OnHandsChanged?.Invoke();
 	}
 
-	/// <summary>
-	/// If we never captured the world instance (e.g. camera was auto-given via test spawn),
-	/// find any matching world prop of this kind and adopt it.
-	/// </summary>
+	/// <summary>Drop a single held item to the world (used by the inventory UI). Other hand is untouched.</summary>
+	public void Discard(Slot slot)
+	{
+		bool changed = false;
+		switch (slot)
+		{
+			case Slot.Camera: if (holdingCamera) { DropWorldProp(Slot.Camera); holdingCamera = false; changed = true; } break;
+			case Slot.Torch:  if (holdingTorch)  { DropWorldProp(Slot.Torch);  holdingTorch  = false; changed = true; } break;
+			case Slot.Gun:    if (holdingGun)    { DropWorldProp(Slot.Gun);    holdingGun    = false; changed = true; } break;
+		}
+		if (!changed) return;
+
+		ApplyState();
+		OnHandsChanged?.Invoke();
+	}
+
+	private void ApplyState()
+	{
+		if (cameraCtrl != null)
+		{
+			if (holdingCamera)
+				cameraCtrl.SetStowed(false);
+			else if (cameraCtrl.HasCamera || cameraCtrl.IsStowed)
+				cameraCtrl.SetStowed(true);
+			// else: the camera isn't owned yet — leave it alone. Stowing a non-existent camera makes
+			// the controller "remember" it had none, which would wipe a freshly picked-up camera on un-stow.
+		}
+		if (torchCtrl != null)  torchCtrl.SetHeld(holdingTorch);
+		if (gunCtrl != null)    gunCtrl.SetHeld(holdingGun);
+	}
+
+	// ── world-prop drop machinery (unchanged behaviour) ───────────────────────────────
+
+	private void DropWorldProp(Slot slot)
+	{
+		EnsureWorldInstance(slot);
+		Vector3 dropPos = GetDropPosition();
+		switch (slot)
+		{
+			case Slot.Camera: ReviveWorldInstance(cameraWorldInstance, dropPos, "DroppedCamera", CodexPropPickup.PickupKind.Camera); break;
+			case Slot.Torch:  ReviveWorldInstance(torchWorldInstance,  dropPos, "DroppedTorch",  CodexPropPickup.PickupKind.Torch);  break;
+			case Slot.Gun:    ReviveWorldInstance(gunWorldInstance,    dropPos, "DroppedGun",    CodexPropPickup.PickupKind.Gun);    break;
+		}
+	}
+
 	private void EnsureWorldInstance(Slot slot)
 	{
 		GameObject existing = slot == Slot.Torch ? torchWorldInstance
@@ -123,42 +199,18 @@ public class CodexHeldItemSwap : MonoBehaviour
 
 		if (slot == Slot.Camera)
 		{
+			// The camera prop may have been auto-given (test spawn) without ever being picked up, so we
+			// have no stored copy. Build a fresh full-size, visible copy from the scene's "camera" model.
 			var camPickup = FindObjectOfType<CodexCameraPickupInteractable>(true);
 			if (camPickup != null)
-				RememberPickupTemplate(slot, camPickup.gameObject);
+			{
+				var copy = camPickup.SpawnDropCopy();
+				if (copy != null) { RememberPickupTemplate(slot, copy); Debug.Log($"[HeldItemSwap] Built camera drop copy from '{camPickup.name}'."); return; }
+			}
+			Debug.LogWarning("[HeldItemSwap] No CodexCameraPickupInteractable in scene — cannot build a visible camera to drop.");
 		}
 	}
 
-	private void DropCurrent()
-	{
-		if (currentSlot == Slot.None) return;
-
-		EnsureWorldInstance(currentSlot);
-		Vector3 dropPos = GetDropPosition();
-
-		switch (currentSlot)
-		{
-			case Slot.Camera:
-				ReviveWorldInstance(cameraWorldInstance, dropPos, "DroppedCamera", CodexPropPickup.PickupKind.Camera);
-				if (cameraCtrl != null) cameraCtrl.SetStowed(true);
-				break;
-
-			case Slot.Torch:
-				ReviveWorldInstance(torchWorldInstance, dropPos, "DroppedTorch", CodexPropPickup.PickupKind.Torch);
-				if (torchCtrl != null) torchCtrl.SetHeld(false);
-				break;
-
-			case Slot.Gun:
-				ReviveWorldInstance(gunWorldInstance, dropPos, "DroppedGun", CodexPropPickup.PickupKind.Gun);
-				if (gunCtrl != null) gunCtrl.SetHeld(false);
-				break;
-		}
-	}
-
-	/// <summary>
-	/// Bring the deactivated world prop back at a new position. NO cloning — same exact GameObject
-	/// the player originally picked up, with the same model + same scale.
-	/// </summary>
 	private void ReviveWorldInstance(GameObject instance, Vector3 pos, string nameTag, CodexPropPickup.PickupKind kind)
 	{
 		if (instance == null)
@@ -171,53 +223,24 @@ public class CodexHeldItemSwap : MonoBehaviour
 		instance.transform.position = pos;
 		instance.SetActive(true);
 
-		// Make sure the dropped prop is interactable for re-pickup
 		var pickup = instance.GetComponent<CodexPropPickup>();
 		if (pickup == null) pickup = instance.AddComponent<CodexPropPickup>();
 		pickup.kind = kind;
 		pickup.enabled = true;
-
-		// Re-stamp spawnedAt so the grace window applies (prevents instant re-pickup)
 		pickup.ResetSpawnedAt();
 
 		foreach (var col in instance.GetComponentsInChildren<Collider>(true))
 			col.enabled = true;
-	}
 
-	private void ApplySlot()
-	{
-		switch (currentSlot)
-		{
-			case Slot.Camera:
-				if (cameraCtrl != null) cameraCtrl.SetStowed(false);
-				if (torchCtrl != null) torchCtrl.SetHeld(false);
-				if (gunCtrl != null) gunCtrl.SetHeld(false);
-				break;
-
-			case Slot.Torch:
-				if (cameraCtrl != null) cameraCtrl.SetStowed(true);
-				if (torchCtrl != null) torchCtrl.SetHeld(true);
-				if (gunCtrl != null) gunCtrl.SetHeld(false);
-				break;
-
-			case Slot.Gun:
-				if (cameraCtrl != null) cameraCtrl.SetStowed(true);
-				if (torchCtrl != null) torchCtrl.SetHeld(false);
-				if (gunCtrl != null) gunCtrl.SetHeld(true);
-				break;
-
-			case Slot.None:
-				if (cameraCtrl != null) cameraCtrl.SetStowed(true);
-				if (torchCtrl != null) torchCtrl.SetHeld(false);
-				if (gunCtrl != null) gunCtrl.SetHeld(false);
-				break;
-		}
+		// Diagnostic — confirms WHAT actually dropped (renderers / scale), so an "invisible" drop is obvious.
+		var rends = instance.GetComponentsInChildren<Renderer>(true);
+		int enabledRends = 0; foreach (var r in rends) if (r.enabled) enabledRends++;
+		Debug.Log($"[HeldItemSwap] Dropped {nameTag} '{instance.name}' at {pos} active={instance.activeSelf} lossyScale={instance.transform.lossyScale} renderers={rends.Length} (enabled {enabledRends})");
 	}
 
 	/// <summary>
-	/// Drop the item AT THE PLAYER'S FEET, offset forward horizontally — never inside the camera frustum.
-	/// We use a horizontal forward (Y-zeroed) so looking up/down doesn't put the drop in the floor or ceiling.
-	/// Raycast forward to avoid wall clipping, then down to find the floor.
+	/// Drop AT THE PLAYER'S FEET, offset forward horizontally — never inside the camera frustum and never
+	/// through a wall. Raycast forward (stop before any wall), then down to settle on the floor.
 	/// </summary>
 	private Vector3 GetDropPosition()
 	{
@@ -227,21 +250,17 @@ public class CodexHeldItemSwap : MonoBehaviour
 		if (forward.sqrMagnitude < 0.01f) forward = transform.forward;
 		forward.Normalize();
 
-		// Cast from the player's CHEST (not the camera eye) so the drop never lands behind the camera.
 		Vector3 castStart = transform.position + Vector3.up * 1.0f;
 
-		float dist = Mathf.Max(dropForwardDistance, 1.4f); // ensure it's well outside the near clip
+		float dist = Mathf.Max(dropForwardDistance, 1.4f);
 		if (Physics.Raycast(castStart, forward, out var fwdHit, dist, dropMask, QueryTriggerInteraction.Ignore))
 			dist = Mathf.Max(0.6f, fwdHit.distance - 0.3f);
 
 		Vector3 forwardPoint = castStart + forward * dist;
 
-		// Drop straight down from there onto the floor
 		if (Physics.Raycast(forwardPoint, Vector3.down, out var floorHit, dropFloorSearch + 2f, dropMask, QueryTriggerInteraction.Ignore))
-			return floorHit.point + Vector3.up * 0.05f;
+			return floorHit.point + Vector3.up * 0.25f;   // sit clearly on the floor (avoid sinking a center-pivot model)
 
-		// Fallback — at player feet, forward
 		return forwardPoint + Vector3.down * 0.4f;
 	}
-
 }

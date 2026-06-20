@@ -6,7 +6,10 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/CA3.unity
-    guid: cb34c30db16b3234785f65e162a7fd30
+    path: Assets/MainMenu.unity
+    guid: 3397e8698adcbfa41a6b59e49628dc59
+  - enabled: 1
+    path: Assets/F4.unity
+    guid: 5d06f16dbac683c448a66612738556fc
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0
