@@ -110,6 +110,19 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 	[SerializeField] private float downedSeconds = 30f;
 	private float downedTimer;
 
+	[Header("Gun response (bullets can't kill it)")]
+	[Tooltip("How far a bullet shoves the spider straight back (wall-clamped).")]
+	[SerializeField] private float knockbackDistance = 1.6f;
+	[Tooltip("Seconds the spider stays enraged (faster + more direct) after being shot.")]
+	[SerializeField] private float enrageDuration = 5f;
+	[Tooltip("Speed multiplier while enraged (crawl / ground-chase / ceiling).")]
+	[SerializeField] private float enrageSpeedMul = 1.6f;
+	[Tooltip("Stalk-bias multiplier while enraged (how hard it homes toward you).")]
+	[SerializeField] private float enrageStalkBiasMul = 2f;
+	private float enrageTimer;
+	private bool enraged;
+	private float baseCrawlSpeed, baseGroundChaseSpeed, baseStalkBias, baseCeilingStalkSpeed;
+
 	[Header("Audio (Resources)")]
 	[SerializeField] private string skitterLoop = "Audio/Scares/spider_skitter_loop";
 	[SerializeField] private string hissClip = "Audio/Scares/spider_attack_hiss";
@@ -183,6 +196,12 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 		seed = Random.value * 100f;
 
+		// Remember base speeds so the gun's temporary "enrage" can multiply then cleanly restore them.
+		baseCrawlSpeed = crawlSpeed;
+		baseGroundChaseSpeed = groundChaseSpeed;
+		baseStalkBias = stalkBias;
+		baseCeilingStalkSpeed = ceilingStalkSpeed;
+
 		srcSkitter = MakeSource(true, 0f, 18f);
 		srcEat = MakeSource(true, 0f, 12f);
 		srcOneShot = MakeSource(false, 1f, 25f);
@@ -242,6 +261,7 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 		float dt = Time.deltaTime;
 		if (cooldownTimer > 0f) cooldownTimer -= dt;
 		if (wrapDebounce > 0f) wrapDebounce -= dt;
+		if (enraged) { enrageTimer -= dt; if (enrageTimer <= 0f) ApplyEnrage(false); }
 
 		// While DOWNED (crossbow takedown) the spider does nothing else — no lure, no chase, no kill.
 		if (state != State.Downed)
@@ -1040,6 +1060,42 @@ public class CodexWallCrawlerGhost : MonoBehaviour
 
 	// Back-compat alias (older callers referenced Flinch).
 	public void Flinch() => HitByBolt();
+
+	/// <summary>
+	/// Called by a GUN bullet. Bullets can't kill the spider — instead it gets shoved back a few steps
+	/// (wall-clamped so it never punches through geometry) and ENRAGES for a few seconds: faster and
+	/// homing harder toward you. A downed/dead spider ignores bullets.
+	/// </summary>
+	public void HitByBullet(Vector3 shooterPos)
+	{
+		if (handledKill || state == State.Downed) return;
+
+		// Knockback: shove straight back along the horizontal shooter→spider direction.
+		Vector3 away = transform.position - shooterPos; away.y = 0f;
+		if (away.sqrMagnitude < 0.01f) away = -transform.forward;
+		away.Normalize();
+		float dist = knockbackDistance;
+		if (CastWall(transform.position + Vector3.up * 0.4f, away, knockbackDistance + 0.3f, out var wh))
+			dist = Mathf.Max(0f, wh.distance - 0.3f);
+		Vector3 newPos = transform.position + away * dist;
+		if (agent != null && agent.enabled && agent.isOnNavMesh) agent.Warp(newPos);
+		else transform.position = newPos;
+
+		// Enrage (refreshes the timer on every hit).
+		enrageTimer = enrageDuration;
+		ApplyEnrage(true);
+		PlayOneShot(hissClip, 0.9f);
+	}
+
+	private void ApplyEnrage(bool on)
+	{
+		enraged = on;
+		crawlSpeed = on ? baseCrawlSpeed * enrageSpeedMul : baseCrawlSpeed;
+		groundChaseSpeed = on ? baseGroundChaseSpeed * enrageSpeedMul : baseGroundChaseSpeed;
+		stalkBias = on ? baseStalkBias * enrageStalkBiasMul : baseStalkBias;
+		ceilingStalkSpeed = on ? baseCeilingStalkSpeed * enrageSpeedMul : baseCeilingStalkSpeed;
+		if (agent != null) agent.speed = groundChaseSpeed;
+	}
 
 	private void EnterDowned()
 	{

@@ -197,8 +197,13 @@ public class CodexFloorDirector : MonoBehaviour
 			box.size = new Vector3(0.6f, 0.25f, 0.35f);
 		}
 
-		if (go.GetComponent<CodexCrossbowPickupInteractable>() == null)
-			go.AddComponent<CodexCrossbowPickupInteractable>();
+		// Route the crossbow through the unified prop-pickup so it joins the two-hand inventory (one weapon
+		// at a time: picking it drops the gun, and vice-versa) and drops/revives cleanly like the gun.
+		if (go.GetComponent<CodexPropPickup>() == null && go.GetComponent<CodexCrossbowPickupInteractable>() == null)
+		{
+			var pk = go.AddComponent<CodexPropPickup>();
+			pk.kind = CodexPropPickup.PickupKind.Crossbow;
+		}
 	}
 
 	private static Vector3 DropToGround(Vector3 pos, float fallbackY)

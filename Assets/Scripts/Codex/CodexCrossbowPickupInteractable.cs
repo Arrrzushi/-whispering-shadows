@@ -24,12 +24,17 @@ public class CodexCrossbowPickupInteractable : MonoBehaviour, IInteractable, IIn
 			return;
 		}
 
-		var model = crossbowModelRoot != null ? crossbowModelRoot : gameObject;
-		controller.GiveCrossbow(model);
+		// Route through the two-hand inventory so the crossbow obeys the "one weapon at a time" rule
+		// (picking it drops the gun) and can be dropped/discarded + re-picked like the other items.
+		var swap = CodexHeldItemSwap.Instance;
+		if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Crossbow, gameObject);
+		controller.GiveCrossbow(null);   // load ammo; the whole prop deactivates below (no separate model to hide)
+		if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Crossbow);
 
 		foreach (var col in GetComponentsInChildren<Collider>(true))
 			col.enabled = false;
 
+		gameObject.SetActive(false);
 		enabled = false;
 	}
 }

@@ -12,7 +12,7 @@ using WhisperingShadows.Interaction;
 [DisallowMultipleComponent]
 public class CodexHeldItemSwap : MonoBehaviour
 {
-	public enum Slot { None, Camera, Torch, Gun }
+	public enum Slot { None, Camera, Torch, Gun, Crossbow }
 
 	public static CodexHeldItemSwap Instance { get; private set; }
 
@@ -40,23 +40,27 @@ public class CodexHeldItemSwap : MonoBehaviour
 	private CodexPhotoCameraController cameraCtrl;
 	private CodexTorchController torchCtrl;
 	private CodexGunController gunCtrl;
+	private CodexCrossbowController crossbowCtrl;
 
 	// REAL WORLD INSTANCES — when the player picks up X, the world prop is DEACTIVATED (not destroyed)
 	// and stored here. On drop we reactivate it at the drop position. NO cloning, NO Instantiate.
 	private GameObject torchWorldInstance;
 	private GameObject gunWorldInstance;
 	private GameObject cameraWorldInstance;
+	private GameObject crossbowWorldInstance;
 
-	// What's currently in hand. Invariant: holdingCamera is exclusive (never true alongside torch/gun).
-	private bool holdingCamera, holdingTorch, holdingGun;
+	// What's currently in hand. Rules: camera uses BOTH hands (exclusive). Torch uses one hand. Gun and
+	// crossbow each use the one WEAPON hand and are mutually exclusive (only one weapon at a time).
+	private bool holdingCamera, holdingTorch, holdingGun, holdingCrossbow;
 
 	public bool HoldingCamera => holdingCamera;
 	public bool HoldingTorch => holdingTorch;
 	public bool HoldingGun => holdingGun;
-	public bool HandsEmpty => !holdingCamera && !holdingTorch && !holdingGun;
+	public bool HoldingCrossbow => holdingCrossbow;
+	public bool HandsEmpty => !holdingCamera && !holdingTorch && !holdingGun && !holdingCrossbow;
 
-	/// <summary>Backwards-compatible "primary" slot (camera &gt; gun &gt; torch &gt; none).</summary>
-	public Slot CurrentSlot => holdingCamera ? Slot.Camera : holdingGun ? Slot.Gun : holdingTorch ? Slot.Torch : Slot.None;
+	/// <summary>Backwards-compatible "primary" slot (camera &gt; gun &gt; crossbow &gt; torch &gt; none).</summary>
+	public Slot CurrentSlot => holdingCamera ? Slot.Camera : holdingGun ? Slot.Gun : holdingCrossbow ? Slot.Crossbow : holdingTorch ? Slot.Torch : Slot.None;
 
 	private void Awake()
 	{
@@ -74,10 +78,14 @@ public class CodexHeldItemSwap : MonoBehaviour
 		gunCtrl = GetComponent<CodexGunController>();
 		if (gunCtrl == null) gunCtrl = gameObject.AddComponent<CodexGunController>();
 
+		crossbowCtrl = GetComponent<CodexCrossbowController>();
+		if (crossbowCtrl == null) crossbowCtrl = gameObject.AddComponent<CodexCrossbowController>();
+
 		// The Floor-1 camera pickup gives the camera directly (not via Equip), so sync that here.
 		holdingCamera = cameraCtrl != null && cameraCtrl.HasCamera;
 		holdingTorch = false;
 		holdingGun = false;
+		holdingCrossbow = false;
 
 		ApplyState();
 		OnHandsChanged?.Invoke();
@@ -89,15 +97,19 @@ public class CodexHeldItemSwap : MonoBehaviour
 		if (worldInstance == null) return;
 		switch (slot)
 		{
-			case Slot.Torch:  torchWorldInstance  = worldInstance; break;
-			case Slot.Gun:    gunWorldInstance    = worldInstance; break;
-			case Slot.Camera: cameraWorldInstance = worldInstance; break;
+			case Slot.Torch:    torchWorldInstance    = worldInstance; break;
+			case Slot.Gun:      gunWorldInstance      = worldInstance; break;
+			case Slot.Camera:   cameraWorldInstance   = worldInstance; break;
+			case Slot.Crossbow: crossbowWorldInstance = worldInstance; break;
 		}
 	}
 
 	/// <summary>
-	/// Pick up / equip an item, applying the two-hand rules:
-	///   Camera → free BOTH hands (drop torch + gun).  Torch/Gun → free ONE hand (drop camera if held).
+	/// Pick up / equip an item, applying the hand rules:
+	///   Camera → frees BOTH hands (drops torch + whatever weapon).
+	///   Torch  → frees its one hand (drops camera). Keeps the weapon.
+	///   Gun / Crossbow → the ONE weapon hand: drops camera AND the other weapon (only one weapon at a time).
+	///                    Keeps the torch.
 	/// </summary>
 	public void Equip(Slot newSlot)
 	{
@@ -107,9 +119,10 @@ public class CodexHeldItemSwap : MonoBehaviour
 		{
 			case Slot.Camera:
 				if (holdingCamera) return;
-				if (holdingTorch) DropWorldProp(Slot.Torch);
-				if (holdingGun)   DropWorldProp(Slot.Gun);
-				holdingTorch = false; holdingGun = false;
+				if (holdingTorch)    DropWorldProp(Slot.Torch);
+				if (holdingGun)      DropWorldProp(Slot.Gun);
+				if (holdingCrossbow) DropWorldProp(Slot.Crossbow);
+				holdingTorch = false; holdingGun = false; holdingCrossbow = false;
 				holdingCamera = true;
 				break;
 
@@ -122,7 +135,15 @@ public class CodexHeldItemSwap : MonoBehaviour
 			case Slot.Gun:
 				if (holdingGun) return;
 				if (holdingCamera) { DropWorldProp(Slot.Camera); holdingCamera = false; }
+				if (holdingCrossbow) { DropWorldProp(Slot.Crossbow); holdingCrossbow = false; } // only one weapon
 				holdingGun = true;
+				break;
+
+			case Slot.Crossbow:
+				if (holdingCrossbow) return;
+				if (holdingCamera) { DropWorldProp(Slot.Camera); holdingCamera = false; }
+				if (holdingGun) { DropWorldProp(Slot.Gun); holdingGun = false; } // only one weapon
+				holdingCrossbow = true;
 				break;
 
 			default:
@@ -140,9 +161,10 @@ public class CodexHeldItemSwap : MonoBehaviour
 		bool changed = false;
 		switch (slot)
 		{
-			case Slot.Camera: if (holdingCamera) { DropWorldProp(Slot.Camera); holdingCamera = false; changed = true; } break;
-			case Slot.Torch:  if (holdingTorch)  { DropWorldProp(Slot.Torch);  holdingTorch  = false; changed = true; } break;
-			case Slot.Gun:    if (holdingGun)    { DropWorldProp(Slot.Gun);    holdingGun    = false; changed = true; } break;
+			case Slot.Camera:   if (holdingCamera)   { DropWorldProp(Slot.Camera);   holdingCamera   = false; changed = true; } break;
+			case Slot.Torch:    if (holdingTorch)    { DropWorldProp(Slot.Torch);    holdingTorch    = false; changed = true; } break;
+			case Slot.Gun:      if (holdingGun)      { DropWorldProp(Slot.Gun);      holdingGun      = false; changed = true; } break;
+			case Slot.Crossbow: if (holdingCrossbow) { DropWorldProp(Slot.Crossbow); holdingCrossbow = false; changed = true; } break;
 		}
 		if (!changed) return;
 
@@ -161,8 +183,9 @@ public class CodexHeldItemSwap : MonoBehaviour
 			// else: the camera isn't owned yet — leave it alone. Stowing a non-existent camera makes
 			// the controller "remember" it had none, which would wipe a freshly picked-up camera on un-stow.
 		}
-		if (torchCtrl != null)  torchCtrl.SetHeld(holdingTorch);
-		if (gunCtrl != null)    gunCtrl.SetHeld(holdingGun);
+		if (torchCtrl != null)    torchCtrl.SetHeld(holdingTorch);
+		if (gunCtrl != null)      gunCtrl.SetHeld(holdingGun);
+		if (crossbowCtrl != null) crossbowCtrl.SetHeld(holdingCrossbow);
 	}
 
 	// ── world-prop drop machinery (unchanged behaviour) ───────────────────────────────
@@ -173,9 +196,10 @@ public class CodexHeldItemSwap : MonoBehaviour
 		Vector3 dropPos = GetDropPosition();
 		switch (slot)
 		{
-			case Slot.Camera: ReviveWorldInstance(cameraWorldInstance, dropPos, "DroppedCamera", CodexPropPickup.PickupKind.Camera); break;
-			case Slot.Torch:  ReviveWorldInstance(torchWorldInstance,  dropPos, "DroppedTorch",  CodexPropPickup.PickupKind.Torch);  break;
-			case Slot.Gun:    ReviveWorldInstance(gunWorldInstance,    dropPos, "DroppedGun",    CodexPropPickup.PickupKind.Gun);    break;
+			case Slot.Camera:   ReviveWorldInstance(cameraWorldInstance,   dropPos, "DroppedCamera",   CodexPropPickup.PickupKind.Camera);   break;
+			case Slot.Torch:    ReviveWorldInstance(torchWorldInstance,    dropPos, "DroppedTorch",    CodexPropPickup.PickupKind.Torch);    break;
+			case Slot.Gun:      ReviveWorldInstance(gunWorldInstance,      dropPos, "DroppedGun",      CodexPropPickup.PickupKind.Gun);      break;
+			case Slot.Crossbow: ReviveWorldInstance(crossbowWorldInstance, dropPos, "DroppedCrossbow", CodexPropPickup.PickupKind.Crossbow); break;
 		}
 	}
 
@@ -183,11 +207,13 @@ public class CodexHeldItemSwap : MonoBehaviour
 	{
 		GameObject existing = slot == Slot.Torch ? torchWorldInstance
 			: slot == Slot.Gun ? gunWorldInstance
+			: slot == Slot.Crossbow ? crossbowWorldInstance
 			: cameraWorldInstance;
 		if (existing != null) return;
 
 		CodexPropPickup.PickupKind kind = slot == Slot.Torch ? CodexPropPickup.PickupKind.Torch
 			: slot == Slot.Gun ? CodexPropPickup.PickupKind.Gun
+			: slot == Slot.Crossbow ? CodexPropPickup.PickupKind.Crossbow
 			: CodexPropPickup.PickupKind.Camera;
 
 		foreach (var p in FindObjectsOfType<CodexPropPickup>(true))
@@ -208,6 +234,13 @@ public class CodexHeldItemSwap : MonoBehaviour
 				if (copy != null) { RememberPickupTemplate(slot, copy); Debug.Log($"[HeldItemSwap] Built camera drop copy from '{camPickup.name}'."); return; }
 			}
 			Debug.LogWarning("[HeldItemSwap] No CodexCameraPickupInteractable in scene — cannot build a visible camera to drop.");
+		}
+		else if (slot == Slot.Crossbow)
+		{
+			// Crossbow may have been picked up via the legacy CodexCrossbowPickupInteractable without a
+			// stored prop — fall back to any such interactable's GameObject so it can still drop.
+			var cbPickup = FindObjectOfType<CodexCrossbowPickupInteractable>(true);
+			if (cbPickup != null) RememberPickupTemplate(slot, cbPickup.gameObject);
 		}
 	}
 

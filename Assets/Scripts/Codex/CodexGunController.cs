@@ -117,9 +117,14 @@ public class CodexGunController : MonoBehaviour
 		var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
 		if (Physics.Raycast(ray, out var hit, maxShootDistance, ~0, QueryTriggerInteraction.Ignore))
 		{
+			// Patients (and other shootables) take damage and die.
 			var target = hit.collider.GetComponentInParent<CodexShootableTarget>();
 			if (target != null)
 				target.ApplyHit(damagePerShot, hit.point, hit.normal, gameObject);
+
+			// The F4 spider can't be killed by bullets — it gets knocked back and enraged instead.
+			var spider = hit.collider.GetComponentInParent<CodexWallCrawlerGhost>();
+			if (spider != null) spider.HitByBullet(transform.position);
 		}
 	}
 

@@ -41,7 +41,10 @@ public class CodexCrossbowController : MonoBehaviour
 	private float nextShotTime;
 	private float reloadProgress;
 	private bool reloading;
+	private bool isHeld;
 	private AudioSource sfx;
+
+	public bool IsHeld => isHeld;
 
 	// HUD
 	private Canvas hud;
@@ -74,12 +77,22 @@ public class CodexCrossbowController : MonoBehaviour
 			foreach (var c in modelRoot.GetComponentsInChildren<Camera>(true)) c.enabled = false;
 			modelRoot.SetActive(false);
 		}
+		// HUD visibility / firing is gated by the held state (SetHeld), so the gun and crossbow can't
+		// both be active at once. The inventory equips the crossbow right after this, which calls SetHeld(true).
+	}
+
+	/// <summary>Held = active in hand (HUD shown, can fire). Stowed = put away when you switch to the gun.</summary>
+	public void SetHeld(bool held)
+	{
+		isHeld = held;
+		if (!held) { reloading = false; if (hud != null) hud.enabled = false; return; }
 		EnsureHud();
+		if (hud != null) hud.enabled = true;
 	}
 
 	private void Update()
 	{
-		if (!hasCrossbow) return;
+		if (!hasCrossbow || !isHeld) return;
 		if (hud == null) EnsureHud();
 
 		if (!reloading && IsShootPressedThisFrame() && Time.time >= nextShotTime)

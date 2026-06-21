@@ -161,6 +161,7 @@ public class CodexHandInventoryHUD : MonoBehaviour
 				var parts = new System.Collections.Generic.List<string>();
 				if (s.HoldingTorch) parts.Add("Torch");
 				if (s.HoldingGun) parts.Add("Gun");
+				if (s.HoldingCrossbow) parts.Add("Crossbow");
 				held = parts.Count > 0 ? string.Join("  +  ", parts) : "—  (empty)";
 			}
 		}
@@ -176,9 +177,10 @@ public class CodexHandInventoryHUD : MonoBehaviour
 		var s = CodexHeldItemSwap.Instance;
 		float y = 120f; const float step = -96f; int rows = 0;
 
-		if (s != null && s.HoldingCamera) { AddItemRow("Camera", "uses both hands", CodexHeldItemSwap.Slot.Camera, y + step * rows++); }
-		if (s != null && s.HoldingTorch)  { AddItemRow("Torch",  "lights the dark",  CodexHeldItemSwap.Slot.Torch,  y + step * rows++); }
-		if (s != null && s.HoldingGun)    { AddItemRow("Gun",    "ranged weapon",    CodexHeldItemSwap.Slot.Gun,    y + step * rows++); }
+		if (s != null && s.HoldingCamera)   { AddItemRow("Camera",   "uses both hands",       CodexHeldItemSwap.Slot.Camera,   y + step * rows++); }
+		if (s != null && s.HoldingTorch)    { AddItemRow("Torch",    "lights the dark",       CodexHeldItemSwap.Slot.Torch,    y + step * rows++); }
+		if (s != null && s.HoldingGun)      { AddItemRow("Gun",      "kills patients",        CodexHeldItemSwap.Slot.Gun,      y + step * rows++); }
+		if (s != null && s.HoldingCrossbow) { AddItemRow("Crossbow", "faints the spider",     CodexHeldItemSwap.Slot.Crossbow, y + step * rows++); }
 
 		if (rows == 0)
 		{

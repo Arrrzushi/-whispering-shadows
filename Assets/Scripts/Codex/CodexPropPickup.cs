@@ -9,7 +9,7 @@ using WhisperingShadows.Interaction;
 [DisallowMultipleComponent]
 public class CodexPropPickup : MonoBehaviour, IInteractable
 {
-	public enum PickupKind { Torch, Gun, Camera, Meat }
+	public enum PickupKind { Torch, Gun, Camera, Meat, Crossbow }
 
 	[Tooltip("What kind of item this prop represents. Drives which slot it equips.")]
 	public PickupKind kind = PickupKind.Torch;
@@ -46,10 +46,11 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 			if (!string.IsNullOrEmpty(customPrompt)) return customPrompt;
 			switch (kind)
 			{
-				case PickupKind.Torch:  return "E to pick up Torch";
-				case PickupKind.Gun:    return "E to pick up Gun";
-				case PickupKind.Camera: return "E to pick up Camera (needs both hands)";
-				case PickupKind.Meat:   return "E to take Meat";
+				case PickupKind.Torch:    return "E to pick up Torch";
+				case PickupKind.Gun:      return "E to pick up Gun (drops crossbow)";
+				case PickupKind.Camera:   return "E to pick up Camera (needs both hands)";
+				case PickupKind.Crossbow: return "E to pick up Crossbow (drops gun)";
+				case PickupKind.Meat:     return "E to take Meat";
 			}
 			return "E to pick up";
 		}
@@ -88,6 +89,15 @@ public class CodexPropPickup : MonoBehaviour, IInteractable
 				           ?? Object.FindObjectOfType<CodexPhotoCameraController>();
 				if (camCtrl != null && !camCtrl.HasCamera)
 					camCtrl.GiveCamera();
+				gameObject.SetActive(false);
+				break;
+
+			case PickupKind.Crossbow:
+				if (swap != null) swap.RememberPickupTemplate(CodexHeldItemSwap.Slot.Crossbow, gameObject);
+				if (swap != null) swap.Equip(CodexHeldItemSwap.Slot.Crossbow);
+				var crossbow = (interactor != null ? interactor.GetComponent<CodexCrossbowController>() : null)
+				            ?? Object.FindObjectOfType<CodexCrossbowController>();
+				if (crossbow != null) crossbow.GiveCrossbow(null); // load ammo; the whole prop deactivates below
 				gameObject.SetActive(false);
 				break;
 

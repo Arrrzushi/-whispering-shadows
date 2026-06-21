@@ -69,31 +69,17 @@ public class CodexArrowProjectile : MonoBehaviour
 
 	private void OnImpact(RaycastHit hit)
 	{
-		// Damage a shootable target (e.g. F3 patient).
-		var target = hit.collider.GetComponentInParent<CodexShootableTarget>();
-		if (target != null)
-			target.ApplyHit(damage, hit.point, hit.normal, owner != null ? owner.gameObject : null);
-
-		// Stun a Floor 1/3/4 demo-ghost brain (legacy crossbow behavior).
-		var brain = hit.collider.GetComponentInParent<CodexGhostBrain>();
-		if (brain != null) brain.StartCoroutine(StunBrain(brain, 4f));
-
-		// Make the F4 wall-crawler spider recoil (it can't be killed by weapons).
+		// SPIDER-ONLY weapon: the bolt's only effect is to take down the F4 wall-crawler spider
+		// (faint for 30s). It deliberately does NOT damage patients or stun any other ghost — the gun
+		// is the weapon for patients; the crossbow exists purely to neutralise the spider.
 		var spider = hit.collider.GetComponentInParent<CodexWallCrawlerGhost>();
-		if (spider != null) spider.Flinch();
+		if (spider != null) spider.HitByBolt();
 
-		// Stick the bolt into whatever it hit.
+		// Stick the bolt into whatever it hit (purely visual).
 		stuck = true;
 		transform.position = hit.point;
 		transform.SetParent(hit.collider.transform, true);
 		var tr = GetComponent<TrailRenderer>();
 		if (tr != null) tr.emitting = false;
-	}
-
-	private static System.Collections.IEnumerator StunBrain(CodexGhostBrain brain, float seconds)
-	{
-		brain.enabled = false;
-		yield return new WaitForSeconds(seconds);
-		if (brain != null) brain.enabled = true;
 	}
 }
