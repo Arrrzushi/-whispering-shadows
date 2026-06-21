@@ -264,11 +264,6 @@ public class CodexHeldItemSwap : MonoBehaviour
 
 		foreach (var col in instance.GetComponentsInChildren<Collider>(true))
 			col.enabled = true;
-
-		// Diagnostic — confirms WHAT actually dropped (renderers / scale), so an "invisible" drop is obvious.
-		var rends = instance.GetComponentsInChildren<Renderer>(true);
-		int enabledRends = 0; foreach (var r in rends) if (r.enabled) enabledRends++;
-		Debug.Log($"[HeldItemSwap] Dropped {nameTag} '{instance.name}' at {pos} active={instance.activeSelf} lossyScale={instance.transform.lossyScale} renderers={rends.Length} (enabled {enabledRends})");
 	}
 
 	/// <summary>

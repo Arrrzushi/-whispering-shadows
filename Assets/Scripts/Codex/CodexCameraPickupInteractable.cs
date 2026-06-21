@@ -88,8 +88,6 @@ public class CodexCameraPickupInteractable : MonoBehaviour, IInteractable, IInte
             bc.size = new Vector3(0.4f, 0.3f, 0.4f);
         }
 
-        int rendCount = copy.GetComponentsInChildren<Renderer>(true).Length;
-        Debug.Log($"[CamDropCopy] built from '{source.name}' scale={copy.transform.localScale} renderers={rendCount}");
         return copy;
     }
 

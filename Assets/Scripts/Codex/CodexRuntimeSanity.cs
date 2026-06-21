@@ -219,6 +219,11 @@ public class CodexRuntimeSanity : MonoBehaviour
                 var go = new GameObject("Codex_Floor4RoomLock");
                 go.AddComponent<CodexFloor4RoomLock>();
             }
+            if (FindObjectOfType<CodexWinDirector>() == null)
+            {
+                var go = new GameObject("Codex_WinDirector");
+                go.AddComponent<CodexWinDirector>();
+            }
         }
         catch { }
     }

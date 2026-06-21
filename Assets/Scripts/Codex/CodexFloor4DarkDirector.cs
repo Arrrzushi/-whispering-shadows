@@ -199,7 +199,6 @@ public class CodexFloor4DarkDirector : MonoBehaviour
 		originalIntensity.Clear();
 
 		var allLights = FindObjectsOfType<Light>(true);
-		var sb = new System.Text.StringBuilder();
 		int total = 0, picked = 0;
 		foreach (var l in allLights)
 		{
@@ -207,23 +206,16 @@ public class CodexFloor4DarkDirector : MonoBehaviour
 			if (l.type == LightType.Directional) continue; // never touch sun/skybox light
 			total++;
 
-			bool byPos = l.transform.position.y >= floor4MinY;
-			bool byName = NameMarksF4(l.transform);
-			bool isF4 = byPos || byName;
-
-			if (isF4)
+			if (l.transform.position.y >= floor4MinY || NameMarksF4(l.transform))
 			{
 				f4Lights.Add(l);
 				originalIntensity[l] = l.intensity;
 				picked++;
 			}
-
-			if (sb.Length < 3500)
-				sb.AppendLine($"  {(isF4 ? "[F4]" : "[  ]")} '{l.name}' y={l.transform.position.y:F2} type={l.type} byPos={byPos} byName={byName}");
 		}
 
 		indexed = true;
-		Debug.Log($"[Floor4Dark] Indexed {picked}/{total} non-directional lights as F4 (minY={floor4MinY}, marker='{f4NameMarker}'). If F4 still looks lit with 0 picked, the glow is from emissive materials or scene ambient, not Light components.\n{sb}");
+		Debug.Log($"[Floor4Dark] Indexed {picked}/{total} non-directional lights as F4.");
 	}
 
 	private bool NameMarksF4(Transform t)
